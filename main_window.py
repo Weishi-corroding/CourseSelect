@@ -29,6 +29,7 @@ from course_service import (
     get_cookies, sccourse, cancelSC, send_push_notification,
     query_course_info, access_judge, cleanup_thread_session
 )
+from data_paths import data_path, ensure_data_dir, ensure_data_file
 
 file_lock = QMutex()
 from ui_components import BufferedLogView, InterruptibleThread, workspace_style
@@ -407,7 +408,9 @@ class UpgradeWorker(InterruptibleThread):
         """加载 courses_full.json 并缓存"""
         if self._course_data is not None:
             return self._course_data
-        path = getattr(getattr(self, 'parent', None), 'PICKUP_DATA_FILE', "courses_full.json")
+        path = getattr(getattr(self, 'parent', None), 'PICKUP_DATA_FILE', data_path("courses_full.json"))
+        if path == data_path("courses_full.json"):
+            path = ensure_data_file("courses_full.json")
         try:
             with open(path, "r", encoding="utf-8") as f:
                 self._course_data = json.load(f)
@@ -1283,8 +1286,9 @@ class ProductionGlassmorphismUI(QMainWindow):
     
     def load_settings(self):
         try:
-            if os.path.exists("settings.json"):
-                with open("settings.json", "r", encoding="utf-8") as f:
+            settings_file = ensure_data_file("settings.json")
+            if os.path.exists(settings_file):
+                with open(settings_file, "r", encoding="utf-8") as f:
                     data = json.load(f)
                     self.push_token = data.get("push_token", "")
                     self.dark_mode = data.get("dark_mode", True)
@@ -1292,12 +1296,14 @@ class ProductionGlassmorphismUI(QMainWindow):
     def save_settings(self):
         try:
             data = {}
-            if os.path.exists("settings.json"):
-                with open("settings.json", "r", encoding="utf-8") as f:
+            settings_file = ensure_data_file("settings.json")
+            if os.path.exists(settings_file):
+                with open(settings_file, "r", encoding="utf-8") as f:
                     data = json.load(f)
             data["push_token"] = self.push_token
             data["dark_mode"] = self.dark_mode
-            with open("settings.json", "w", encoding="utf-8") as f:
+            ensure_data_dir()
+            with open(settings_file, "w", encoding="utf-8") as f:
                 json.dump(data, f, indent=4)
         except: pass
 
@@ -1979,7 +1985,7 @@ class ProductionGlassmorphismUI(QMainWindow):
         self.log_display.flush()
         event.accept()
 
-    PICKUP_DATA_FILE = "courses_full.json"
+    PICKUP_DATA_FILE = data_path("courses_full.json")
 
     def _load_pickup_course_map(self):
         """从 courses_full.json 加载 cttId → kcbh 映射及课程名称"""

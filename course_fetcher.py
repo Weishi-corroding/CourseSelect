@@ -27,13 +27,15 @@ import requests
 from bs4 import BeautifulSoup
 from requests.adapters import HTTPAdapter
 from urllib3.util.retry import Retry
+from data_paths import data_path, ensure_data_file
 
 # 复用 core 模块的路径 / 文件常量
-FILES = {
+FILE_NAMES = {
     "accounts": "accounts.json",
     "courses": "courses.json",
     "cookies": "cookies.json",
 }
+FILES = {key: data_path(filename) for key, filename in FILE_NAMES.items()}
 LOG_FILE = "CoureseSelectDebug.log"
 
 
@@ -61,7 +63,7 @@ def log(msg):
 # ── 文件 I/O（复用 core.py 风格）─────────────────────────────────
 def load_accounts():
     try:
-        with open(FILES["accounts"], "r", encoding="utf-8") as f:
+        with open(ensure_data_file(FILE_NAMES["accounts"]), "r", encoding="utf-8") as f:
             return json.load(f).get("accounts", [])
     except:
         return []
@@ -69,7 +71,7 @@ def load_accounts():
 
 def load_cookies_dict():
     try:
-        with open(FILES["cookies"], "r", encoding="utf-8") as f:
+        with open(ensure_data_file(FILE_NAMES["cookies"]), "r", encoding="utf-8") as f:
             return json.load(f)
     except:
         return {}
@@ -359,7 +361,7 @@ def main():
     parser.add_argument("--user", default="", help="指定用户名（从 cookies.json 中选取）")
     parser.add_argument("--term", type=int, default=88, help="学期 ID (默认 88)")
     parser.add_argument("--limit", type=int, default=0, help="限制抓取前 N 门课 (0=不限制)")
-    parser.add_argument("--output", default="courses_full.json", help="输出 JSON 文件路径")
+    parser.add_argument("--output", default=data_path("courses_full.json"), help="输出 JSON 文件路径")
     parser.add_argument("--list-only", action="store_true", help="仅获取课程列表，不获取详细开课信息")
     args = parser.parse_args()
 

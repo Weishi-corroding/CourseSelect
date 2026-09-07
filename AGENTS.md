@@ -34,6 +34,16 @@ Use `--resume` to retain existing plan files during a retry, and inspect
 output path is `data/teaching_plans/2026a`; choose a different `--output-dir`
 for a different year so snapshots remain separate.
 
+## Runtime data
+
+All mutable application JSON lives directly under `data/` (for example
+`data/accounts.json`, `data/cookies.json`, and `data/courses_full.json`).  Use
+the helpers in `data_paths.py` instead of hard-coding root-level JSON paths.
+They migrate a legacy root-level file on first access and ensure all future
+writes use `data/`.  Runtime data is intentionally ignored by Git; the
+versioned teaching-plan snapshots under `data/teaching_plans/` are the
+exception.
+
 ## Validation
 
 After modifying the downloader or data, run:

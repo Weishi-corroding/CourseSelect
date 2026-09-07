@@ -45,7 +45,7 @@ python course_fetcher.py
 
 ## 课程查询
 
-课程查询页会读取 `courses_full.json`。可直接在界面内点击获取课程，或运行 `course_fetcher.py` 生成数据文件。
+课程查询页会读取 `data/courses_full.json`。可直接在界面内点击获取课程，或运行 `course_fetcher.py` 生成数据文件。
 
 支持松江与延安路校区筛选。地点识别覆盖松江、大学生体育中心、刘翔体育场、学院楼、图文信息大楼、化工楼、复材大楼、综合实验楼、工程训练中心，以及延安路、1—4 教、逸夫楼、中南楼、中北楼、旭日楼、管理楼和 IECB 等地点。
 
@@ -57,12 +57,14 @@ python course_fetcher.py
 
 | 文件 | 作用 |
 | --- | --- |
-| `accounts.json` | 选课人账号信息 |
-| `cookies.json` | Cookie 缓存 |
-| `courses.json` | 各选课人的待选课程班级 |
-| `delete_courses.json` | 各选课人的待删除课程班级 |
-| `courses_full.json` | 课程查询和监控使用的课程与课表数据 |
-| `settings.json` | 本地界面与运行设置 |
+| `data/accounts.json` | 选课人账号信息 |
+| `data/cookies.json` | Cookie 缓存 |
+| `data/courses.json` | 各选课人的待选课程班级 |
+| `data/delete_courses.json` | 各选课人的待删除课程班级 |
+| `data/courses_full.json` | 课程查询和监控使用的课程与课表数据 |
+| `data/settings.json` | 本地界面与运行设置 |
+
+首次启动新版应用时，根目录中的旧版 JSON 文件会自动复制到 `data/`；之后所有读写均使用 `data/`。
 
 ## 核心文件
 

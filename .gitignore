@@ -6,6 +6,13 @@ delete_courses.json
 courses_full.json
 courses_test.json
 settings.json
+/data/accounts.json
+/data/cookies.json
+/data/courses.json
+/data/delete_courses.json
+/data/courses_full.json
+/data/courses_test.json
+/data/settings.json
 
 # Virtual environment
 .venv/

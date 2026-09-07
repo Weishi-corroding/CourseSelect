@@ -16,6 +16,7 @@ import urllib.parse
 import requests
 import threading
 from requests.adapters import HTTPAdapter
+from data_paths import data_path, ensure_data_dir, ensure_data_file
 
 if sys.stdin is None:
     try:
@@ -23,12 +24,13 @@ if sys.stdin is None:
     except Exception:
         pass
 
-FILES = {
+FILE_NAMES = {
     "accounts": "accounts.json",
     "courses": "courses.json",
     "cookies": "cookies.json",
     "delete_courses": "delete_courses.json",
 }
+FILES = {key: data_path(filename) for key, filename in FILE_NAMES.items()}
 LOG_FILE = "CoureseSelectDebug.log"
 
 _thread_local = threading.local()
@@ -449,27 +451,31 @@ def sccourse(cookies, courseid, cap_code=""):
 
 def load_accounts():
     try:
-        with open(FILES["accounts"], "r", encoding="utf-8") as f: return json.load(f).get("accounts", [])
+        with open(ensure_data_file(FILE_NAMES["accounts"]), "r", encoding="utf-8") as f: return json.load(f).get("accounts", [])
     except: return []
 def save_accounts(data):
+    ensure_data_dir()
     with open(FILES["accounts"], "w", encoding="utf-8") as f: json.dump({"accounts": data}, f, ensure_ascii=False, indent=4)
 def load_courses():
     try:
-        with open(FILES["courses"], "r", encoding="utf-8") as f: return json.load(f)
+        with open(ensure_data_file(FILE_NAMES["courses"]), "r", encoding="utf-8") as f: return json.load(f)
     except: return {}
 def save_courses(data):
+    ensure_data_dir()
     with open(FILES["courses"], "w", encoding="utf-8") as f: json.dump(data, f, ensure_ascii=False, indent=4)
 def load_cookies_dict():
     try:
-        with open(FILES["cookies"], "r", encoding="utf-8") as f: return json.load(f)
+        with open(ensure_data_file(FILE_NAMES["cookies"]), "r", encoding="utf-8") as f: return json.load(f)
     except: return {}
 def save_cookies_dict(data):
+    ensure_data_dir()
     with open(FILES["cookies"], "w", encoding="utf-8") as f: json.dump(data, f, ensure_ascii=False, indent=4)
 def load_delete_courses():
     try:
-        with open(FILES["delete_courses"], "r", encoding="utf-8") as f: return json.load(f)
+        with open(ensure_data_file(FILE_NAMES["delete_courses"]), "r", encoding="utf-8") as f: return json.load(f)
     except: return {}
 def save_delete_courses(data):
+    ensure_data_dir()
     with open(FILES["delete_courses"], "w", encoding="utf-8") as f: json.dump(data, f, ensure_ascii=False, indent=4)
 
 # === PushPlus 推送 ===

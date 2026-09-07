@@ -27,6 +27,7 @@ from PyQt5.QtCore import Qt, QSize, pyqtSignal, QTimer
 from course_table_model import CourseTableModel
 from ui_components import workspace_style, InterruptibleThread
 from functools import lru_cache
+from data_paths import data_path, ensure_data_dir, ensure_data_file
 
 # ── 抓取课程线程 ─────────────────────────────────────────────────────
 from course_fetcher import (
@@ -216,7 +217,8 @@ class FetchCoursesThread(InterruptibleThread):
             }
 
             # 保存到默认文件
-            output_path = "courses_full.json"
+            output_path = data_path("courses_full.json")
+            ensure_data_dir()
             with open(output_path, "w", encoding="utf-8") as f:
                 json.dump(output, f, ensure_ascii=False, indent=2)
 
@@ -230,7 +232,7 @@ class FetchCoursesThread(InterruptibleThread):
 
     def _build_ctt_map(self):
         """从现有的 courses_full.json 构建 cttId → kcbh 映射"""
-        path = "courses_full.json"
+        path = ensure_data_file("courses_full.json")
         if not os.path.exists(path):
             return {}
         try:
@@ -250,7 +252,7 @@ class FetchCoursesThread(InterruptibleThread):
         except:
             return {}
 
-DATA_FILE = "courses_full.json"
+DATA_FILE = data_path("courses_full.json")
 
 
 class FetchProgressDialog(QDialog):
@@ -1050,7 +1052,7 @@ class CourseQueryUI(QWidget):
         """抓取完成"""
         self._show_status(f"抓取完成 · 共 {len(data.get('courses', []))} 门课程")
         # 自动加载抓取结果
-        self._load_file("courses_full.json")
+        self._load_file(ensure_data_file("courses_full.json"))
 
     def _on_fetch_error(self, msg):
         """抓取出错"""
