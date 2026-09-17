@@ -14,8 +14,9 @@ API:
   python course_fetcher.py --limit 10              # 仅抓取前 N 门课 (测试用)
   python course_fetcher.py --output courses_full.json
 
-注意：--limit / --list-only 只抓到子集，结果会合并进已有输出文件，
-不会删除本次未抓到的课程；不带这两个参数时是完整快照，会覆盖旧文件。
+注意：--limit / --list-only 只抓到子集，结果会合并进同学期的已有输出文件，
+不会删除本次未抓到的课程；旧文件学期不同或未知时，只保存本次结果。
+不带这两个参数时是完整快照，会覆盖旧文件。
 """
 
 import sys
@@ -94,14 +95,21 @@ def _course_key(course):
     return course.get("kcbh") or course.get("id") or None
 
 
-def load_existing_courses(filepath):
+def load_existing_courses(filepath, *, term_id=None):
     """读取已有输出文件里的 courses 列表。
 
     文件不存在、损坏或结构不符时返回 None，调用方据此退回纯覆盖写。
+    指定 term_id 时，仅返回学期明确且匹配的课程。
     """
     data = load_json_or_none(filepath)
     if data is None:
         return None
+    if term_id is not None:
+        meta = data.get("meta") if isinstance(data, dict) else None
+        old_term = meta.get("term_id") if isinstance(meta, dict) else None
+        # 学期未知或不同的旧数据不能混入当前学期。
+        if old_term is None or str(old_term) != str(term_id):
+            return None
     courses = data.get("courses") if isinstance(data, dict) else data
     return courses if isinstance(courses, list) else None
 
@@ -134,13 +142,13 @@ def merge_courses(existing, new_courses, *, keep_existing_details=False):
     return merged
 
 
-def merge_with_existing_file(filepath, courses, *, keep_existing_details=False):
+def merge_with_existing_file(filepath, courses, *, term_id, keep_existing_details=False):
     """目标文件已有数据时把 courses 合并进去，返回 (课程列表, 是否发生了合并)。
 
     用于局部抓取（--list-only / --limit）：这些模式只抓到一部分课程，
-    直接覆盖会把其余课程从数据文件里删掉。
+    仅合并同学期数据；旧学期不同或未知时返回本次课程，避免混入旧班级。
     """
-    existing = load_existing_courses(filepath)
+    existing = load_existing_courses(filepath, term_id=term_id)
     if not existing:
         return courses, False
     return merge_courses(
@@ -227,8 +235,11 @@ def _post_json(url, post_data, cookies, timeout=35):
         return None
 
     response_text = response.text.strip()
-    if "cas.dhu.edu.cn" in response.url or response_text.startswith("/dhu/casLogin"):
-        log("⚠️ Cookie 已失效，服务器跳转到了登录页面，请先更新 Cookie")
+    redirect_target = str(response.url or "").lower()
+    response_marker = response_text.lower()
+    if ("cas.dhu.edu.cn" in redirect_target or "/dhu/caslogin" in redirect_target or
+            "cas.dhu.edu.cn" in response_marker or "/dhu/caslogin" in response_marker):
+        log("⚠️ Cookie 已失效，服务器跳转到了登录页面，正在自动更新")
         raise SessionExpired("Cookie 已失效，服务器跳转到了登录页面")
     if not response.content:
         log("⚠️ 教务系统返回了空响应，Cookie 可能已失效")
@@ -472,7 +483,7 @@ def main():
     if args.list_only:
         # 列表数据不含 timetable，必须合并——否则会把已抓到的课表冲掉
         courses, merged = merge_with_existing_file(
-            args.output, normalized_courses, keep_existing_details=True)
+            args.output, normalized_courses, term_id=args.term, keep_existing_details=True)
         output = {
             "meta": {
                 "term_id": args.term,
@@ -516,7 +527,7 @@ def main():
     # --limit 只抓到前 N 门，是"刷新"而非"全量快照"，合并进已有文件；
     # 无 --limit 时列表来自服务器、覆盖写才能清掉已下架课程，保持原语义。
     if args.limit > 0:
-        courses, merged = merge_with_existing_file(args.output, results)
+        courses, merged = merge_with_existing_file(args.output, results, term_id=args.term)
     else:
         courses, merged = results, False
 

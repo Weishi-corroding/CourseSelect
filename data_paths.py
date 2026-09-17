@@ -16,6 +16,7 @@ DATA_FILENAMES = (
     "cookies.json",
     "courses.json",
     "delete_courses.json",
+    "selected_courses.json",
     "courses_full.json",
     "courses_test.json",
     "settings.json",

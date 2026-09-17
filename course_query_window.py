@@ -20,12 +20,13 @@ from PyQt5.QtWidgets import (
     QTableView, QHeaderView, QFrame,
     QSizePolicy, QStatusBar, QAbstractItemView, QGroupBox,
     QGridLayout, QMessageBox, QFileDialog, QSplitter,
-    QInputDialog, QAction, QDialog, QProgressBar, QTextEdit,
+    QInputDialog, QAction, QDialog, QProgressBar, QTextEdit, QLayout,
 )
 from PyQt5.QtGui import QFont, QColor, QBrush, QCursor
 from PyQt5.QtCore import Qt, QSize, pyqtSignal, QTimer
 from course_table_model import CourseTableModel
-from ui_components import workspace_style, InterruptibleThread
+from ui_components import (workspace_style, InterruptibleThread, BufferedLogView, scrollable_content,
+                           fit_window, install_interface_scale)
 from functools import lru_cache
 from data_paths import data_path, ensure_data_dir, ensure_data_file
 
@@ -36,10 +37,8 @@ from course_fetcher import (
     load_existing_courses, merge_courses, save_json,
 )
 # 自动重新登录依赖
-from course_service import get_cookies, load_accounts, save_cookies_dict
-
-# 自动重新登录用的默认账号（匹配 accounts.json 中的 name 字段）
-AUTO_RELOGIN_ACCOUNT_NAME = "卫宁远"
+from course_service import (load_accounts, refresh_cookies_for_user,
+                            selected_courses_for_user)
 
 
 class FetchCoursesThread(InterruptibleThread):
@@ -49,14 +48,15 @@ class FetchCoursesThread(InterruptibleThread):
     finished_signal = pyqtSignal(object)  # dict: 完整数据
     error_signal = pyqtSignal(str)
 
-    def __init__(self, cookie_str, course_codes=None, term_id=88, *, skip_polite_wait=False):
+    def __init__(self, cookie_str, course_codes=None, term_id=88, *,
+                 skip_polite_wait=False, user_name=""):
         super().__init__()
         self.cookie_str = cookie_str
+        self.user_name = user_name
         self.course_codes = course_codes   # None=全部, [list]=指定课程代码
         self.term_id = term_id
         self.skip_polite_wait = skip_polite_wait
         self._stop_requested = False
-        self._relogin_attempts = 0   # 一次会话内只允许重登一次，防死循环
 
     def stop(self):
         """请求中断抓取；run() 主循环每次迭代检查此标志"""
@@ -65,39 +65,15 @@ class FetchCoursesThread(InterruptibleThread):
 
     # ── 自动重新登录 ─────────────────────────────────────────────────
     def _relogin(self):
-        """使用 accounts.json 中 AUTO_RELOGIN_ACCOUNT_NAME 的凭据重新登录，
-        更新 self.cookie_str 并写回 cookies.json。失败抛 RuntimeError。"""
-        self._relogin_attempts += 1
-        accounts = load_accounts()
-        acct = next((a for a in accounts if a.get("name") == AUTO_RELOGIN_ACCOUNT_NAME), None)
-        if not acct:
-            raise RuntimeError(
-                f"accounts.json 中未找到默认账号「{AUTO_RELOGIN_ACCOUNT_NAME}」，无法自动重新登录"
-            )
-
-        self.progress.emit(f"🔐 检测到 Cookie 失效，正在以「{AUTO_RELOGIN_ACCOUNT_NAME}」自动重新登录…")
-        self.progress_step.emit(0, 0, f"🔐 正在重新登录（{AUTO_RELOGIN_ACCOUNT_NAME}）…")
-
-        cookies_list = get_cookies(
-            acct["username"], acct["password"],
-            report_callback=self.progress.emit,
-        )
-        if not cookies_list:
-            raise RuntimeError("get_cookies 返回空")
-
-        new_cookie_str = "; ".join([f"{c['name']}={c['value']}" for c in cookies_list])
-
-        # 写回 cookies.json（覆盖 AUTO_RELOGIN_ACCOUNT_NAME 这一项，其它保留）
-        try:
-            all_cookies = load_cookies_dict()
-        except Exception:
-            all_cookies = {}
-        all_cookies[AUTO_RELOGIN_ACCOUNT_NAME] = new_cookie_str
-        try:
-            save_cookies_dict(all_cookies)
-        except Exception as e:
-            self.progress.emit(f"⚠️ 新 cookie 已获取但写回 cookies.json 失败: {e}")
-
+        """Refresh the currently selected account and replace this thread's Cookie."""
+        if not self.user_name:
+            raise RuntimeError("未选择账号，无法自动更新 Cookie")
+        self.progress.emit(f"🔐 检测到 Cookie 失效，正在为「{self.user_name}」自动重新登录…")
+        self.progress_step.emit(0, 0, f"🔐 正在重新登录（{self.user_name}）…")
+        new_cookie_str = refresh_cookies_for_user(
+            self.user_name, report_callback=self.progress.emit)
+        if not new_cookie_str:
+            raise RuntimeError(f"账号「{self.user_name}」自动更新 Cookie 失败，请检查账号密码")
         self.cookie_str = new_cookie_str
         self.progress.emit("✅ 重新登录成功，继续抓取…")
 
@@ -111,10 +87,8 @@ class FetchCoursesThread(InterruptibleThread):
         try:
             return fn(self.cookie_str, *args, **kwargs)
         except SessionExpired:
-            if self._relogin_attempts >= 1:
-                raise   # 已重登过一次仍失效，让外层 except 兜底
             self._relogin()
-            # 重试一次（用 _relogin 刷新后的 self.cookie_str）
+            # 每个失败请求只重试一次；重试仍被重定向时交给外层报错，避免死循环。
             return fn(self.cookie_str, *args, **kwargs)
 
     def run(self):
@@ -127,7 +101,7 @@ class FetchCoursesThread(InterruptibleThread):
             if not courses:
                 self.error_signal.emit(
                     "获取课程列表失败。\n\n"
-                    "请先在选课工作台更新 Cookie 后重试；详细原因已写入运行日志。"
+                    "请检查网络或账号密码后重试；详细原因已写入运行日志。"
                 )
                 return
 
@@ -220,9 +194,8 @@ class FetchCoursesThread(InterruptibleThread):
             # 保存到默认文件
             output_path = data_path("courses_full.json")
             if self.course_codes is not None:
-                # 指定课程抓取只刷新这几门，其余课程必须原样保留，
-                # 不能拿子集覆盖整个数据文件。
-                existing = load_existing_courses(output_path)
+                # 指定课程抓取保留同学期其余课程，不能混入旧学期班级。
+                existing = load_existing_courses(output_path, term_id=self.term_id)
                 if existing:
                     output["courses"] = merge_courses(existing, results)
                     output["meta"]["total_courses"] = len(output["courses"])
@@ -272,8 +245,7 @@ DATA_FILE = data_path("courses_full.json")
 class FetchProgressDialog(QDialog):
     """全量/指定课程抓取的实时进度弹窗。
 
-    镜像 main_window.py 中 CaptchaDialog / StyledInputDialog 的样式约定：
-    从 parent 读取 dark_mode，使用相同的紫色/蓝色渐变和按钮主题色。
+    与工作台共用主题、界面缩放和屏幕尺寸适配。
     """
     def __init__(self, parent, thread):
         super().__init__(parent)
@@ -281,9 +253,9 @@ class FetchProgressDialog(QDialog):
         self.dark_mode = getattr(parent, 'dark_mode', True)
         self._finished = False  # 完成/出错后切换按钮行为
 
-        self.setWindowTitle("🌐 正在抓取课程数据")
+        self.setWindowTitle("课程数据抓取")
         self.setObjectName("FetchProgressDialog")
-        self.setMinimumSize(520, 380)
+        fit_window(self, 0.52, 0.62)
         self.setWindowModality(Qt.ApplicationModal)
         # 去掉右上角关闭按钮，只能通过底部按钮关闭，防止误关闭后线程仍在跑
         self.setWindowFlags(
@@ -292,21 +264,28 @@ class FetchProgressDialog(QDialog):
         )
 
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(20, 20, 20, 20)
-        layout.setSpacing(12)
+        layout.setContentsMargins(24, 22, 24, 22)
+        layout.setSpacing(14)
 
         # 标题
-        title = QLabel("🌐 课程数据抓取进度")
-        title_font = QFont()
-        title_font.setPointSize(13)
-        title_font.setBold(True)
-        title.setFont(title_font)
+        eyebrow = QLabel("COURSESELECT  /  DATA")
+        eyebrow.setObjectName("Eyebrow")
+        layout.addWidget(eyebrow)
+        title = QLabel("抓取课程数据")
+        title.setObjectName("Title")
         layout.addWidget(title)
+
+        progress_card = QFrame()
+        progress_card.setObjectName("Card")
+        progress_layout = QVBoxLayout(progress_card)
+        progress_layout.setContentsMargins(16, 14, 16, 14)
+        progress_layout.setSpacing(12)
 
         # 当前状态（正在抓什么）
         self.status_label = QLabel("准备开始...")
         self.status_label.setWordWrap(True)
-        layout.addWidget(self.status_label)
+        self.status_label.setTextFormat(Qt.PlainText)
+        progress_layout.addWidget(self.status_label)
 
         # 进度条 + 计数
         bar_row = QHBoxLayout()
@@ -314,25 +293,34 @@ class FetchProgressDialog(QDialog):
         self.progress_bar = QProgressBar()
         self.progress_bar.setRange(0, 0)  # 初始忙碌态
         self.progress_bar.setTextVisible(True)
+        self.progress_bar.setFormat("%p%")
         bar_row.addWidget(self.progress_bar, 1)
 
         self.count_label = QLabel("— / —")
-        self.count_label.setMinimumWidth(80)
+        self.count_label.setObjectName("Muted")
         self.count_label.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
         bar_row.addWidget(self.count_label)
-        layout.addLayout(bar_row)
+        progress_layout.addLayout(bar_row)
+        layout.addWidget(progress_card)
 
         # 日志区
-        self.log_view = QTextEdit()
-        self.log_view.setReadOnly(True)
-        self.log_view.setLineWrapMode(QTextEdit.NoWrap)
+        log_title = QLabel("抓取日志")
+        log_title.setObjectName("Muted")
+        layout.addWidget(log_title)
+        self.log_view = BufferedLogView()
+        self.log_view.setMinimumHeight(100)
+        self.log_view.setLineWrapMode(BufferedLogView.WidgetWidth)
         layout.addWidget(self.log_view, 1)
 
         # 底部按钮
         btn_row = QHBoxLayout()
+        hint = QLabel("Ctrl + 滚轮缩放 · Ctrl + 0 恢复")
+        hint.setObjectName("Muted")
+        hint.setWordWrap(True)
+        btn_row.addWidget(hint)
         btn_row.addStretch(1)
-        self.btn = QPushButton("取消")
-        self.btn.setMinimumWidth(100)
+        self.btn = QPushButton("取消抓取")
+        self.btn.setObjectName("Primary")
         self.btn.clicked.connect(self._on_btn_clicked)
         btn_row.addWidget(self.btn)
         layout.addLayout(btn_row)
@@ -355,13 +343,12 @@ class FetchProgressDialog(QDialog):
             self.status_label.setText(label)
 
     def on_log(self, msg):
-        """文本进度信号入口：累加到日志区，自动滚到底"""
+        """沿用工作台日志：批量刷新，翻阅历史时保留滚动位置。"""
         self.log_view.append(msg)
-        sb = self.log_view.verticalScrollBar()
-        sb.setValue(sb.maximum())
 
     def on_finished(self, _data):
         self._finished = True
+        self.log_view.flush()
         # 进度条置满（若已知 total）
         if self.progress_bar.maximum() > 0:
             self.progress_bar.setValue(self.progress_bar.maximum())
@@ -381,6 +368,7 @@ class FetchProgressDialog(QDialog):
         self.progress_bar.setValue(0)
         self.status_label.setText("❌ 抓取中断 / 出错")
         self.log_view.append(msg)
+        self.log_view.flush()
         self.btn.setText("关闭")
         self.btn.setEnabled(True)
         self.setWindowFlags(self.windowFlags() | Qt.WindowCloseButtonHint)
@@ -416,109 +404,9 @@ class FetchProgressDialog(QDialog):
 
     # ── 样式 ──────────────────────────────────────────────────────────
     def _apply_style(self):
-        if self.dark_mode:
-            self.setStyleSheet("""
-                QDialog#FetchProgressDialog {
-                    background: qlineargradient(x1:0, y1:0, x2:1, y2:1,
-                        stop:0 #202040, stop:0.5 #1a1a2e, stop:1 #202060);
-                    color: white;
-                }
-                QDialog#FetchProgressDialog QLabel {
-                    color: white;
-                    background: transparent;
-                }
-                QDialog#FetchProgressDialog QPushButton {
-                    background: qlineargradient(x1:0, y1:0, x2:1, y2:0,
-                        stop:0 #4B0082, stop:1 #483D8B);
-                    color: white;
-                    border: none;
-                    border-radius: 6px;
-                    padding: 8px 16px;
-                    font-weight: bold;
-                }
-                QDialog#FetchProgressDialog QPushButton:hover {
-                    background: #6A5ACD;
-                }
-                QDialog#FetchProgressDialog QPushButton:disabled {
-                    background: #3a3a5e;
-                    color: #aaaaaa;
-                }
-                QDialog#FetchProgressDialog QProgressBar {
-                    border: 1px solid #4B0082;
-                    border-radius: 6px;
-                    background: rgba(255, 255, 255, 0.08);
-                    color: white;
-                    text-align: center;
-                    height: 22px;
-                }
-                QDialog#FetchProgressDialog QProgressBar::chunk {
-                    background: qlineargradient(x1:0, y1:0, x2:1, y2:0,
-                        stop:0 #4B0082, stop:1 #6A5ACD);
-                    border-radius: 5px;
-                }
-                QDialog#FetchProgressDialog QTextEdit {
-                    background: rgba(0, 0, 0, 0.25);
-                    color: #e8e8f5;
-                    border: 1px solid #4B0082;
-                    border-radius: 6px;
-                    padding: 6px;
-                    font-family: Consolas, "Courier New", monospace;
-                    font-size: 11px;
-                }
-            """)
-        else:
-            self.setStyleSheet("""
-                QDialog#FetchProgressDialog {
-                    background: qlineargradient(x1:0, y1:0, x2:1, y2:1,
-                        stop:0 #F0F3F9, stop:0.5 #E6EAF0, stop:1 #DCE4F0);
-                    color: #202020;
-                }
-                QDialog#FetchProgressDialog QLabel {
-                    color: #202020;
-                    background: transparent;
-                }
-                QDialog#FetchProgressDialog QPushButton {
-                    background: qlineargradient(x1:0, y1:0, x2:1, y2:0,
-                        stop:0 #3B82F6, stop:1 #2563EB);
-                    color: white;
-                    border: none;
-                    border-radius: 6px;
-                    padding: 8px 16px;
-                    font-weight: bold;
-                }
-                QDialog#FetchProgressDialog QPushButton:hover {
-                    background: #1D4ED8;
-                }
-                QDialog#FetchProgressDialog QPushButton:disabled {
-                    background: #c0c8d6;
-                    color: #ffffff;
-                }
-                QDialog#FetchProgressDialog QProgressBar {
-                    border: 1px solid #3B82F6;
-                    border-radius: 6px;
-                    background: rgba(255, 255, 255, 0.6);
-                    color: #1f2937;
-                    text-align: center;
-                    height: 22px;
-                }
-                QDialog#FetchProgressDialog QProgressBar::chunk {
-                    background: qlineargradient(x1:0, y1:0, x2:1, y2:0,
-                        stop:0 #3B82F6, stop:1 #2563EB);
-                    border-radius: 5px;
-                }
-                QDialog#FetchProgressDialog QTextEdit {
-                    background: rgba(255, 255, 255, 0.7);
-                    color: #1f2937;
-                    border: 1px solid #3B82F6;
-                    border-radius: 6px;
-                    padding: 6px;
-                    font-family: Consolas, "Courier New", monospace;
-                    font-size: 11px;
-                }
-            """)
+        self.setStyleSheet(workspace_style(self.dark_mode))
 
 
-# ── 星期映射 ──────────────────────────────────────────────────────
 DAY_MAP = {
     "一": 1, "二": 2, "三": 3, "四": 4, "五": 5,
     "六": 6, "日": 7,
@@ -534,13 +422,70 @@ def load_courses(filepath):
 
 @lru_cache(maxsize=2048)
 def parse_time_slot(text):
-    """解析 "周五.5.6.7节" → (day=5, periods=[5,6,7])"""
-    m = re.match(r"周([一二三四五六日])\.([\d.]+)节", text.strip())
+    """解析星期和节次，兼容点分隔、逗号和连续范围。"""
+    normalized = str(text or "").strip().replace("星期", "周").replace("天", "日")
+    m = re.search(r"周([一二三四五六日1-7])", normalized)
     if not m:
         return None, []
-    day = DAY_MAP.get(m.group(1))
-    periods = [int(x) for x in m.group(2).split(".")]
-    return day, periods
+    day_token = m.group(1)
+    day = DAY_MAP.get(day_token) or int(day_token)
+    remainder = normalized
+    periods = set()
+    for start, end in re.findall(r"(\d{1,2})\s*[-~～至]\s*(\d{1,2})", remainder):
+        first, last = int(start), int(end)
+        periods.update(range(min(first, last), max(first, last) + 1))
+    ranges_removed = re.sub(r"\d{1,2}\s*[-~～至]\s*\d{1,2}", "", remainder)
+    periods.update(int(value) for value in re.findall(r"\d{1,2}", ranges_removed))
+    return day, sorted(value for value in periods if 1 <= value <= 13)
+
+
+@lru_cache(maxsize=2048)
+def parse_weeks(text):
+    """把 ``1-16周``、``1-16周(单)`` 等周次表示转换为周集合。"""
+    normalized = str(text or "").strip().replace("，", ",").replace("－", "-")
+    if not normalized:
+        return None
+    weeks = set()
+    for start, end in re.findall(r"(\d{1,2})\s*[-~～至]\s*(\d{1,2})", normalized):
+        first, last = int(start), int(end)
+        weeks.update(range(min(first, last), max(first, last) + 1))
+    ranges_removed = re.sub(r"\d{1,2}\s*[-~～至]\s*\d{1,2}", "", normalized)
+    weeks.update(int(value) for value in re.findall(r"\d{1,2}", ranges_removed))
+    if "单" in normalized:
+        weeks = {week for week in weeks if week % 2 == 1}
+    elif "双" in normalized:
+        weeks = {week for week in weeks if week % 2 == 0}
+    return frozenset(weeks) if weeks else None
+
+
+def selected_course_schedules(courses):
+    """从已选课程接口数据中提取可用于冲突判断的上课时间。"""
+    schedules = []
+    for course in courses or []:
+        if not isinstance(course, dict):
+            continue
+        for index in range(1, 5):
+            day, periods = parse_time_slot(course.get(f"classTime{index}", ""))
+            if day is not None and periods:
+                schedules.append((day, frozenset(periods), parse_weeks(course.get(f"useWeek{index}", ""))))
+    return schedules
+
+
+def schedule_conflicts_with_selected(schedule, selected_schedules):
+    """星期、节次及周次均相交时判定冲突；缺失候选时间时不误删。"""
+    if not isinstance(schedule, dict):
+        return False
+    day, periods = parse_time_slot(schedule.get("time_slot", ""))
+    if day is None or not periods:
+        return False
+    candidate_weeks = parse_weeks(schedule.get("weeks", ""))
+    candidate_periods = set(periods)
+    for selected_day, selected_periods, selected_weeks in selected_schedules:
+        if day != selected_day or not candidate_periods.intersection(selected_periods):
+            continue
+        if candidate_weeks is None or selected_weeks is None or candidate_weeks.intersection(selected_weeks):
+            return True
+    return False
 
 
 @lru_cache(maxsize=4096)
@@ -632,7 +577,7 @@ class CourseQueryEngine:
         self._selection_scopes_ready = True
 
     def query(self, course_code_prefix="", course_name_keyword="", campus="", only_available=False,
-              day_filter=0, period_filter=0, teacher_keyword=""):
+              day_filter=0, period_filter=0, teacher_keyword="", selected_courses=None):
         """
         核心筛选逻辑。
         day_filter: 0=全部, 1-7=周一到周日
@@ -641,6 +586,7 @@ class CourseQueryEngine:
         """
         results = []
         teacher_kw = teacher_keyword.strip().lower()
+        selected_schedules = selected_course_schedules(selected_courses)
         if campus:
             self._ensure_selection_scopes()
 
@@ -685,6 +631,11 @@ class CourseQueryEngine:
                 schedules = cls.get("schedule", [])
                 schedules = schedules or []
                 selection_scope = cls.get("selection_scope", "") or cls.get("suggested_major", "")
+
+                if selected_courses is not None and any(
+                        schedule_conflicts_with_selected(schedule, selected_schedules)
+                        for schedule in schedules):
+                    continue
 
                 # 时间筛选：只要该班级任一 schedule 匹配即保留
                 if day_filter > 0 or period_filter > 0:
@@ -769,8 +720,8 @@ class CourseQueryUI(QWidget):
         self.setObjectName("CourseQueryPanel")
         self.setWindowTitle("📖 开课数据查询工具")
         if not embedded:
-            self.resize(1300, 850)
-            self.setMinimumSize(1000, 700)
+            install_interface_scale()
+            fit_window(self)
 
         self._setup_ui()
         self._apply_style()
@@ -778,7 +729,12 @@ class CourseQueryUI(QWidget):
 
     # ── UI 构建 ────────────────────────────────────────────────
     def _setup_ui(self):
-        main_layout = QVBoxLayout(self)
+        outer_layout = QVBoxLayout(self)
+        outer_layout.setContentsMargins(0, 0, 0, 0)
+        content = QWidget()
+        outer_layout.addWidget(scrollable_content(content))
+        main_layout = QVBoxLayout(content)
+        main_layout.setSizeConstraint(QLayout.SetMinAndMaxSize)
         main_layout.setContentsMargins(0 if self.embedded else 25, 12 if self.embedded else 20,
                                        0 if self.embedded else 25, 0 if self.embedded else 20)
         main_layout.setSpacing(12)
@@ -811,7 +767,6 @@ class CourseQueryUI(QWidget):
         # ── 筛选面板 ──
         filter_group = QGroupBox("筛选条件")
         filter_group.setFont(QFont("Microsoft YaHei UI", 11, QFont.Bold))
-        filter_group.setMinimumHeight(120)
         filter_layout = QGridLayout(filter_group)
         filter_layout.setSpacing(12)
         filter_layout.setContentsMargins(15, 20, 15, 15)
@@ -867,6 +822,11 @@ class CourseQueryUI(QWidget):
         self.teacher_input.setMinimumHeight(34)
         self.teacher_input.returnPressed.connect(self._do_query)
         filter_layout.addWidget(self.teacher_input, 2, 1)
+
+        self.no_conflict_check = QCheckBox("仅显示与当前已选课程时间无冲突")
+        self.no_conflict_check.setFont(QFont("Microsoft YaHei UI", 11))
+        self.no_conflict_check.setToolTip("使用“查询已选课程”成功后保存的当前账号课表进行判断")
+        filter_layout.addWidget(self.no_conflict_check, 2, 2, 1, 4)
 
         # 按钮行
         btn_layout = QHBoxLayout()
@@ -931,7 +891,7 @@ class CourseQueryUI(QWidget):
         self.header.setSectionResizeMode(11, QHeaderView.Stretch)
 
         self.table.sortByColumn(0, Qt.AscendingOrder)
-        self.table.setMinimumHeight(300)
+        self.table.setMinimumHeight(100)
         main_layout.addWidget(self.table, 1)
 
     # ── 样式 ────────────────────────────────────────────────────
@@ -950,10 +910,11 @@ class CourseQueryUI(QWidget):
         if self.cookie_provider is not None:
             return self.cookie_provider()
         cookies_dict = load_cookies_dict()
-        if not cookies_dict:
-            return "", ""
-        user = next(iter(cookies_dict))
-        return user, cookies_dict[user]
+        if cookies_dict:
+            user = next(iter(cookies_dict))
+            return user, cookies_dict[user]
+        accounts = load_accounts()
+        return (accounts[0].get("name", ""), "") if accounts else ("", "")
 
     # ── 抓取操作 ─────────────────────────────────────────────────
     def _confirm_fetch_options(self, summary):
@@ -1008,9 +969,8 @@ class CourseQueryUI(QWidget):
         if self.fetch_thread is not None:
             return
         user, cookie_str = self._fetch_identity()
-        if not cookie_str:
-            QMessageBox.warning(self, "无 Cookie",
-                "请先在工作台选择账号并更新 Cookie。")
+        if not user:
+            QMessageBox.warning(self, "未选择账号", "请先在工作台选择账号。")
             return
 
         # 禁用菜单防止重复点击
@@ -1018,7 +978,8 @@ class CourseQueryUI(QWidget):
 
         # 创建并启动线程
         self.fetch_thread = FetchCoursesThread(
-            cookie_str, course_codes=course_codes, skip_polite_wait=skip_polite_wait
+            cookie_str, course_codes=course_codes, skip_polite_wait=skip_polite_wait,
+            user_name=user,
         )
 
         # 进度弹窗
@@ -1113,6 +1074,16 @@ class CourseQueryUI(QWidget):
         campus_text = self.campus_combo.currentText()
         campus = campus_text if campus_text != "全部" else ""
         only_avail = self.avail_check.isChecked()
+        selected_courses = None
+        if self.no_conflict_check.isChecked():
+            user, _cookie = self._fetch_identity()
+            selected_courses = selected_courses_for_user(user) if user else None
+            if selected_courses is None:
+                self.table_model.set_rows([])
+                message = "当前账号尚无已选课程缓存，请先点击“查询已选课程”"
+                self.count_label.setText(f"⚠️ {message}")
+                self._show_status(message)
+                return
 
         day_text = self.day_combo.currentText()
         day = 0 if day_text == "全部" else DAY_OPTIONS.index(day_text)
@@ -1128,6 +1099,7 @@ class CourseQueryUI(QWidget):
             day_filter=day,
             period_filter=period,
             teacher_keyword=teacher_keyword,
+            selected_courses=selected_courses,
         )
 
         self._populate_table(results)
@@ -1138,9 +1110,21 @@ class CourseQueryUI(QWidget):
         self.teacher_input.clear()
         self.campus_combo.setCurrentIndex(0)
         self.avail_check.setChecked(False)
+        self.no_conflict_check.setChecked(False)
         self.day_combo.setCurrentIndex(0)
         self.period_combo.setCurrentIndex(0)
         self._do_query()
+
+    def selected_courses_updated(self, user_name):
+        """当前账号的已选课程缓存更新后立即刷新冲突筛选结果。"""
+        current_user, _cookie = self._fetch_identity()
+        if self.no_conflict_check.isChecked() and user_name == current_user:
+            self._do_query()
+
+    def current_account_changed(self):
+        """切换账号时重新使用对应账号的已选课程缓存。"""
+        if self.no_conflict_check.isChecked():
+            self._do_query()
 
     def _add_selected_course(self):
         if self.course_add_callback is None:

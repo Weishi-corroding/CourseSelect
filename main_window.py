@@ -10,6 +10,7 @@ import threading
 import time
 import math
 import re
+import html
 from PyQt5.QtWidgets import (
     QMainWindow, QWidget, QVBoxLayout, QHBoxLayout,
     QLabel, QLineEdit, QPushButton, QTextEdit, QComboBox,
@@ -17,10 +18,12 @@ from PyQt5.QtWidgets import (
     QListWidget, QDialog, QSizePolicy, QInputDialog,
     QCheckBox, QScrollArea, QApplication, QFormLayout,
     QDialogButtonBox, QTreeWidget, QTreeWidgetItem, QHeaderView,
-    QAbstractItemView
+    QAbstractItemView, QLayout, QStackedWidget, QToolTip
 )
-from PyQt5.QtGui import QFont, QColor, QCursor, QPixmap
-from PyQt5.QtCore import Qt, QThread, pyqtSignal, QMutex, QMutexLocker, QTimer, QTime
+from PyQt5.QtGui import QFont, QColor, QCursor, QPixmap, QPainter, QPen
+from PyQt5.QtCore import (Qt, QThread, pyqtSignal, QMutex, QMutexLocker, QTimer,
+                          QTime, QEvent, QRectF, QSize, QPropertyAnimation,
+                          QEasingCurve, pyqtProperty)
 
 # 导入课程服务
 from course_service import (
@@ -30,11 +33,13 @@ from course_service import (
     query_course_info, access_judge, cleanup_thread_session, is_already_selected,
     query_selected_courses, parse_selected_courses_response,
     is_session_expired, refresh_cookies_for_user,
+    save_selected_courses_for_user,
 )
 from data_paths import data_path, ensure_data_dir, ensure_data_file
 
 file_lock = QMutex()
-from ui_components import BufferedLogView, InterruptibleThread, workspace_style
+from ui_components import (BufferedLogView, InterruptibleThread, workspace_style,
+                           scrollable_content, fit_window, install_interface_scale)
 
 
 class SessionRefreshMixin:
@@ -808,6 +813,7 @@ class SelectedCoursesWorker(SessionRefreshMixin, InterruptibleThread):
                 return
             courses, _payload = parse_selected_courses_response(response)
             if self.is_running:
+                save_selected_courses_for_user(self.user_name, courses)
                 self.result_signal.emit(courses)
         except ValueError as exc:
             if self.is_running:
@@ -854,6 +860,470 @@ class StyledInputDialog(QDialog):
         return self.input_field.toPlainText() if isinstance(self.input_field, QTextEdit) else self.input_field.text()
 
 
+_SELECTED_COURSE_DAY_NAMES = ("周一", "周二", "周三", "周四", "周五")
+_SELECTED_COURSE_DAY_MAP = {
+    "一": 1, "二": 2, "三": 3, "四": 4, "五": 5, "六": 6, "日": 7, "天": 7,
+}
+
+
+def _selected_course_field(course, aliases):
+    """Return the first non-empty value from the selected-course aliases."""
+    if not isinstance(course, dict):
+        return ""
+    for key in aliases:
+        value = course.get(key)
+        if value is not None and str(value).strip():
+            return str(value).strip()
+    return ""
+
+
+def _parse_selected_course_time(value):
+    """Parse a teaching-system weekday/time value into ``(day, periods)``."""
+    text = str(value or "").strip().replace("星期", "周")
+    match = re.search(r"周\s*([一二三四五六日天1-7])", text)
+    if not match:
+        return None, []
+    token = match.group(1)
+    day = _SELECTED_COURSE_DAY_MAP.get(token, int(token) if token.isdigit() else None)
+    remainder = text[match.end():]
+    periods = set()
+    range_pattern = r"(\d{1,2})\s*[-~～至]\s*(\d{1,2})"
+    for first, last in re.findall(range_pattern, remainder):
+        first, last = int(first), int(last)
+        periods.update(range(min(first, last), max(first, last) + 1))
+    remainder = re.sub(range_pattern, "", remainder)
+    periods.update(int(number) for number in re.findall(r"\d{1,2}", remainder))
+    return day, sorted(period for period in periods if 1 <= period <= 13)
+
+
+def _consecutive_periods(periods):
+    """Split a set of periods into visually mergeable consecutive ranges."""
+    groups = []
+    for period in sorted(set(periods)):
+        if not groups or period != groups[-1][-1] + 1:
+            groups.append([period])
+        else:
+            groups[-1].append(period)
+    return groups
+
+
+class SelectedCoursesScheduleView(QWidget):
+    """Responsive, painted Monday-Friday timetable for selected courses."""
+
+    NAME_ALIASES = ("courseName", "kcmc", "crName", "courseNm")
+    TEACHER_ALIASES = ("teachName", "teacherName", "techName", "teacher", "jsxm")
+    CODE_ALIASES = ("courseCode", "kcbh", "crCode", "courseNo")
+    ID_ALIASES = ("cttId", "courseId")
+
+    def __init__(self, courses, dark_mode=False, parent=None):
+        super().__init__(parent)
+        self.dark_mode = bool(dark_mode)
+        self.courses = [course for course in (courses or []) if isinstance(course, dict)]
+        self.blocks = []
+        self.unscheduled_courses = []
+        self.course_colors = {}
+        self._hit_regions = []
+        self._prepare_courses()
+        self.setMouseTracking(True)
+        self.setProperty("interfaceScaleAware", True)
+        self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Minimum)
+        self._sync_minimum_height()
+
+    def _scale(self):
+        app = QApplication.instance()
+        return float(app.property("interfaceScale") or 1.0) if app else 1.0
+
+    def _metrics(self):
+        scale = self._scale()
+        return {
+            "margin": max(4, round(8 * scale)),
+            "header": max(28, round(40 * scale)),
+            "row": max(30, round(42 * scale)),
+            "period_width": max(32, round(46 * scale)),
+            "section_gap": max(10, round(16 * scale)),
+            "unscheduled_title": max(28, round(34 * scale)),
+            "unscheduled_row": max(28, round(36 * scale)),
+        }
+
+    def _content_height(self):
+        metrics = self._metrics()
+        height = metrics["margin"] * 2 + metrics["header"] + 13 * metrics["row"]
+        if self.unscheduled_courses:
+            height += (metrics["section_gap"] + metrics["unscheduled_title"] +
+                       len(self.unscheduled_courses) * metrics["unscheduled_row"])
+        return height
+
+    def _sync_minimum_height(self):
+        self.setMinimumHeight(self._content_height())
+        self.updateGeometry()
+
+    def interface_scale_changed(self):
+        """Recompute painted row geometry after the application zoom changes."""
+        self._sync_minimum_height()
+        self.update()
+
+    def sizeHint(self):
+        return QSize(round(760 * self._scale()), self._content_height())
+
+    def minimumSizeHint(self):
+        return QSize(round(420 * self._scale()), self._content_height())
+
+    @classmethod
+    def _course_details(cls, course):
+        return {
+            "name": _selected_course_field(course, cls.NAME_ALIASES) or "未命名课程",
+            "teacher": _selected_course_field(course, cls.TEACHER_ALIASES) or "未提供",
+            "code": _selected_course_field(course, cls.CODE_ALIASES) or "未提供",
+            "course_id": _selected_course_field(course, cls.ID_ALIASES) or "未提供",
+        }
+
+    @classmethod
+    def _course_key(cls, course):
+        details = cls._course_details(course)
+        course_id = _selected_course_field(course, cls.ID_ALIASES)
+        code = _selected_course_field(course, cls.CODE_ALIASES)
+        return course_id or code or (details["name"], details["teacher"])
+
+    @staticmethod
+    def _tooltip(details, rooms):
+        location = "、".join(sorted(room for room in rooms if room)) or "未提供"
+        rows = (
+            ("课程名称", details["name"]),
+            ("任课教师", details["teacher"]),
+            ("上课地点", location),
+            ("课程代码", details["code"]),
+            ("课程编号", details["course_id"]),
+        )
+        return "<qt>" + "<br>".join(
+            f"<b>{html.escape(label)}：</b>{html.escape(str(value))}" for label, value in rows
+        ) + "</qt>"
+
+    def _prepare_courses(self):
+        deduplicated = {}
+        course_status = {}
+        course_keys = []
+        for course in self.courses:
+            key = self._course_key(course)
+            if key not in course_keys:
+                course_keys.append(key)
+            details = self._course_details(course)
+            status = course_status.setdefault(key, {
+                "course_key": key, "details": details, "rooms": set(),
+                "has_grid_time": False, "has_weekend_time": False,
+            })
+            for index in range(1, 5):
+                time_value = course.get(f"classTime{index}", "")
+                day, periods = _parse_selected_course_time(time_value)
+                if day in (6, 7) and periods:
+                    status["has_weekend_time"] = True
+                if day not in range(1, 6) or not periods:
+                    room = str(course.get(f"classRoom{index}") or "").strip()
+                    if room:
+                        status["rooms"].add(room)
+                    continue
+                status["has_grid_time"] = True
+                room = str(course.get(f"classRoom{index}") or "").strip()
+                for group in _consecutive_periods(periods):
+                    block_key = (key, day, tuple(group))
+                    if block_key not in deduplicated:
+                        deduplicated[block_key] = {
+                            "course_key": key,
+                            "day": day,
+                            "start": group[0],
+                            "end": group[-1],
+                            "details": details,
+                            "rooms": set(),
+                            "lane": 0,
+                            "lane_count": 1,
+                        }
+                    if room:
+                        deduplicated[block_key]["rooms"].add(room)
+
+        self.blocks = sorted(
+            deduplicated.values(), key=lambda item: (item["day"], item["start"], item["end"])
+        )
+        self.unscheduled_courses = [
+            status for status in course_status.values()
+            if not status["has_grid_time"] and not status["has_weekend_time"]
+        ]
+        self._assign_lanes()
+
+        start_hue = random.random()
+        golden_ratio = 0.61803398875
+        for index, key in enumerate(course_keys):
+            color = QColor()
+            color.setHsvF((start_hue + index * golden_ratio) % 1.0,
+                          0.52 if self.dark_mode else 0.62,
+                          0.88 if self.dark_mode else 0.82, 0.75)
+            self.course_colors[key] = color
+        for item in self.blocks + self.unscheduled_courses:
+            item["color"] = self.course_colors[item["course_key"]]
+            item["tooltip"] = self._tooltip(item["details"], item["rooms"])
+
+    def _assign_lanes(self):
+        """Give each transitively overlapping day group stable horizontal lanes."""
+        for day in range(1, 6):
+            items = [item for item in self.blocks if item["day"] == day]
+            items.sort(key=lambda item: (item["start"], item["end"]))
+            groups = []
+            current = []
+            latest_end = 0
+            for item in items:
+                if current and item["start"] > latest_end:
+                    groups.append(current)
+                    current = []
+                    latest_end = 0
+                current.append(item)
+                latest_end = max(latest_end, item["end"])
+            if current:
+                groups.append(current)
+            for group in groups:
+                lane_ends = []
+                for item in group:
+                    lane = next((index for index, end in enumerate(lane_ends)
+                                 if end < item["start"]), len(lane_ends))
+                    if lane == len(lane_ends):
+                        lane_ends.append(item["end"])
+                    else:
+                        lane_ends[lane] = item["end"]
+                    item["lane"] = lane
+                lane_count = max(1, len(lane_ends))
+                for item in group:
+                    item["lane_count"] = lane_count
+
+    def changeEvent(self, event):
+        super().changeEvent(event)
+        if event.type() in (QEvent.StyleChange, QEvent.FontChange):
+            self._sync_minimum_height()
+            self.update()
+
+    def event(self, event):
+        if event.type() == QEvent.ToolTip:
+            for rect, tooltip in reversed(self._hit_regions):
+                if rect.contains(event.pos()):
+                    QToolTip.showText(event.globalPos(), tooltip, self)
+                    return True
+            QToolTip.hideText()
+            event.ignore()
+            return True
+        return super().event(event)
+
+    def _palette(self):
+        if self.dark_mode:
+            return QColor("#182231"), QColor("#edf2fa"), QColor("#9cacc2"), QColor("#2a3a50")
+        return QColor("#ffffff"), QColor("#19283e"), QColor("#607189"), QColor("#dce4ef")
+
+    def paintEvent(self, event):
+        del event
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.Antialiasing, True)
+        surface, text_color, muted, border = self._palette()
+        painter.fillRect(self.rect(), surface)
+        metrics = self._metrics()
+        margin = metrics["margin"]
+        header = metrics["header"]
+        row_height = metrics["row"]
+        period_width = metrics["period_width"]
+        top = margin
+        grid_left = margin
+        grid_width = max(1, self.width() - margin * 2)
+        day_left = grid_left + period_width
+        day_width = max(1.0, (grid_width - period_width) / 5.0)
+        grid_height = header + row_height * 13
+
+        painter.setPen(QPen(border, 1))
+        painter.setBrush(Qt.NoBrush)
+        painter.drawRect(QRectF(grid_left, top, grid_width, grid_height))
+        for column in range(6):
+            x = day_left + column * day_width
+            painter.drawLine(round(x), top, round(x), top + grid_height)
+        painter.drawLine(grid_left, top + header, grid_left + grid_width, top + header)
+        for row in range(1, 14):
+            y = top + header + row * row_height
+            painter.drawLine(grid_left, y, grid_left + grid_width, y)
+
+        painter.setPen(text_color)
+        painter.drawText(QRectF(grid_left, top, period_width, header),
+                         Qt.AlignCenter, "节次")
+        for day_index, day_name in enumerate(_SELECTED_COURSE_DAY_NAMES):
+            painter.drawText(QRectF(day_left + day_index * day_width, top, day_width, header),
+                             Qt.AlignCenter, day_name)
+        painter.setPen(muted)
+        for period in range(1, 14):
+            painter.drawText(QRectF(grid_left, top + header + (period - 1) * row_height,
+                                    period_width, row_height),
+                             Qt.AlignCenter, str(period))
+
+        self._hit_regions = []
+        inset = max(2, round(3 * self._scale()))
+        line_gap = max(1, round(2 * self._scale()))
+        normal_font = painter.font()
+        bold_font = QFont(normal_font)
+        bold_font.setBold(True)
+        for block in self.blocks:
+            lane_width = day_width / block["lane_count"]
+            x = day_left + (block["day"] - 1) * day_width + block["lane"] * lane_width + inset
+            y = top + header + (block["start"] - 1) * row_height + inset
+            width = max(2.0, lane_width - inset * 2)
+            height = max(2.0, (block["end"] - block["start"] + 1) * row_height - inset * 2)
+            rect = QRectF(x, y, width, height)
+            painter.setPen(QPen(block["color"].darker(135), 1))
+            painter.setBrush(block["color"])
+            painter.drawRoundedRect(rect, inset, inset)
+            inner = rect.adjusted(inset * 2, inset, -inset * 2, -inset)
+            available_line_height = max(1, (inner.height() - line_gap) / 2)
+            name_rect = QRectF(inner.x(), inner.y(), inner.width(), available_line_height)
+            teacher_rect = QRectF(inner.x(), inner.y() + available_line_height + line_gap,
+                                  inner.width(), available_line_height)
+            painter.setPen(text_color)
+            painter.setFont(bold_font)
+            name = painter.fontMetrics().elidedText(
+                block["details"]["name"], Qt.ElideRight, max(1, round(inner.width())))
+            painter.drawText(name_rect, Qt.AlignLeft | Qt.AlignVCenter, name)
+            painter.setFont(normal_font)
+            teacher = painter.fontMetrics().elidedText(
+                block["details"]["teacher"], Qt.ElideRight, max(1, round(inner.width())))
+            painter.drawText(teacher_rect, Qt.AlignLeft | Qt.AlignVCenter, teacher)
+            self._hit_regions.append((rect.toRect(), block["tooltip"]))
+
+        if self.unscheduled_courses:
+            section_top = top + grid_height + metrics["section_gap"]
+            painter.setPen(text_color)
+            painter.setFont(bold_font)
+            painter.drawText(QRectF(grid_left, section_top, grid_width,
+                                    metrics["unscheduled_title"]),
+                             Qt.AlignLeft | Qt.AlignVCenter, "未安排明确上课时间")
+            painter.setFont(normal_font)
+            row_top = section_top + metrics["unscheduled_title"]
+            for index, item in enumerate(self.unscheduled_courses):
+                rect = QRectF(grid_left, row_top + index * metrics["unscheduled_row"],
+                              grid_width, metrics["unscheduled_row"])
+                painter.setPen(QPen(border, 1))
+                painter.setBrush(item["color"])
+                painter.drawRoundedRect(rect.adjusted(0, 1, 0, -1), inset, inset)
+                painter.setPen(text_color)
+                label = f'{item["details"]["name"]}    {item["details"]["teacher"]}'
+                label = painter.fontMetrics().elidedText(
+                    label, Qt.ElideRight, max(1, round(rect.width() - inset * 4)))
+                painter.drawText(rect.adjusted(inset * 2, 0, -inset * 2, 0),
+                                 Qt.AlignLeft | Qt.AlignVCenter, label)
+                self._hit_regions.append((rect.toRect(), item["tooltip"]))
+
+
+class SlidingModeToggle(QWidget):
+    """Two connected options with a painted selection pill that slides between them."""
+
+    currentChanged = pyqtSignal(int)
+
+    def __init__(self, labels, dark_mode=False, parent=None):
+        super().__init__(parent)
+        self.dark_mode = bool(dark_mode)
+        self._current_index = 0
+        self._indicator_position = 0.0
+        self.buttons = []
+        self.setSizePolicy(QSizePolicy.Fixed, QSizePolicy.Fixed)
+
+        layout = QHBoxLayout(self)
+        layout.setContentsMargins(2, 2, 2, 2)
+        layout.setSpacing(0)
+        for index, label in enumerate(labels):
+            button = QPushButton(label)
+            button.setCheckable(True)
+            button.setCursor(Qt.PointingHandCursor)
+            button.setObjectName("SlidingModeOption")
+            button.clicked.connect(
+                lambda _checked=False, target=index: self.setCurrentIndex(target))
+            layout.addWidget(button)
+            self.buttons.append(button)
+
+        self._animation = QPropertyAnimation(self, b"indicatorPosition", self)
+        self._animation.setDuration(180)
+        self._animation.setEasingCurve(QEasingCurve.OutCubic)
+        self._sync_buttons()
+
+    def _scale(self):
+        app = QApplication.instance()
+        return float(app.property("interfaceScale") or 1.0) if app else 1.0
+
+    def sizeHint(self):
+        scale = self._scale()
+        return QSize(round(164 * scale), round(38 * scale))
+
+    def minimumSizeHint(self):
+        return self.sizeHint()
+
+    def currentIndex(self):
+        return self._current_index
+
+    def getIndicatorPosition(self):
+        return self._indicator_position
+
+    def setIndicatorPosition(self, position):
+        self._indicator_position = float(position)
+        self.update()
+
+    indicatorPosition = pyqtProperty(
+        float, fget=getIndicatorPosition, fset=setIndicatorPosition)
+
+    def setCurrentIndex(self, index, animated=True):
+        index = max(0, min(len(self.buttons) - 1, int(index)))
+        if index == self._current_index:
+            self._sync_buttons()
+            return
+        self._current_index = index
+        self._sync_buttons()
+        self._animation.stop()
+        if animated and self.isVisible():
+            self._animation.setStartValue(self._indicator_position)
+            self._animation.setEndValue(float(index))
+            self._animation.start()
+        else:
+            self.setIndicatorPosition(float(index))
+        self.currentChanged.emit(index)
+
+    def _sync_buttons(self):
+        muted = "#9cacc2" if self.dark_mode else "#607189"
+        for index, button in enumerate(self.buttons):
+            selected = index == self._current_index
+            button.setChecked(selected)
+            button.setStyleSheet(f'''
+                QPushButton#SlidingModeOption {{
+                    color: {"white" if selected else muted};
+                    background: transparent;
+                    border: none;
+                    border-radius: 7px;
+                    padding: 0 12px;
+                    font-weight: bold;
+                }}
+                QPushButton#SlidingModeOption:focus {{ border: none; }}
+            ''')
+
+    def paintEvent(self, event):
+        del event
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.Antialiasing, True)
+        field = QColor("#111b29" if self.dark_mode else "#f8faff")
+        border = QColor("#2a3a50" if self.dark_mode else "#dce4ef")
+        accent = QColor("#5b8cff" if self.dark_mode else "#3267db")
+        scale = self._scale()
+        outer = QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5)
+        radius = max(7.0, 9.0 * scale)
+        painter.setPen(QPen(border, 1))
+        painter.setBrush(field)
+        painter.drawRoundedRect(outer, radius, radius)
+
+        inset = max(2.0, 2.0 * scale)
+        inner = outer.adjusted(inset, inset, -inset, -inset)
+        segment_width = inner.width() / max(1, len(self.buttons))
+        indicator = QRectF(
+            inner.left() + self._indicator_position * segment_width,
+            inner.top(), segment_width, inner.height())
+        painter.setPen(Qt.NoPen)
+        painter.setBrush(accent)
+        painter.drawRoundedRect(indicator, max(6.0, radius - inset),
+                                max(6.0, radius - inset))
+
+
 class SelectedCoursesDialog(QDialog):
     """以通用表格展示 initSelCourses 返回的已选课程数据。"""
 
@@ -890,17 +1360,28 @@ class SelectedCoursesDialog(QDialog):
         layout.setContentsMargins(24, 22, 24, 22)
         layout.setSpacing(14)
 
+        title_row = QHBoxLayout()
         title = QLabel("已选课程")
         title.setObjectName("Title")
-        layout.addWidget(title)
+        title_row.addWidget(title)
+        title_row.addStretch()
+        self.view_mode_toggle = SlidingModeToggle(
+            ("列表", "课程表"), dark_mode=self.dark_mode)
+        self.list_mode_button, self.schedule_mode_button = self.view_mode_toggle.buttons
+        title_row.addWidget(self.view_mode_toggle)
+        layout.addLayout(title_row)
         description = QLabel(
             f"账号「{user_name}」当前已选 {len(self.courses)} 门课程。"
-            "查询仅读取教务系统数据，不会修改选课记录。"
+            "查询结果已保存到本地，供开课查询的时间冲突筛选使用。"
         )
         description.setObjectName("Muted")
         description.setWordWrap(True)
         layout.addWidget(description)
 
+        self.content_stack = QStackedWidget()
+        list_page = QWidget()
+        list_layout = QVBoxLayout(list_page)
+        list_layout.setContentsMargins(0, 0, 0, 0)
         if self.courses:
             self.course_tree = QTreeWidget()
             self.course_tree.setRootIsDecorated(False)
@@ -919,12 +1400,28 @@ class SelectedCoursesDialog(QDialog):
             for index in range(len(columns)):
                 header.setSectionResizeMode(index, QHeaderView.ResizeToContents)
             header.setStretchLastSection(True)
-            layout.addWidget(self.course_tree, 1)
+            list_layout.addWidget(self.course_tree, 1)
         else:
             empty = QLabel("当前未查询到已选课程。")
             empty.setObjectName("Muted")
             empty.setAlignment(Qt.AlignCenter)
-            layout.addWidget(empty, 1)
+            list_layout.addWidget(empty, 1)
+        self.content_stack.addWidget(list_page)
+
+        schedule_page = QWidget()
+        schedule_layout = QVBoxLayout(schedule_page)
+        schedule_layout.setContentsMargins(0, 0, 0, 0)
+        self.schedule_scroll = QScrollArea()
+        self.schedule_scroll.setWidgetResizable(True)
+        self.schedule_scroll.setFrameShape(QScrollArea.NoFrame)
+        self.schedule_view = SelectedCoursesScheduleView(
+            self.courses, dark_mode=self.dark_mode)
+        self.schedule_scroll.setWidget(self.schedule_view)
+        schedule_layout.addWidget(self.schedule_scroll)
+        self.content_stack.addWidget(schedule_page)
+        self.content_stack.setCurrentIndex(0)
+        self.view_mode_toggle.currentChanged.connect(self._set_view_mode)
+        layout.addWidget(self.content_stack, 1)
 
         actions = QHBoxLayout()
         actions.addStretch()
@@ -934,6 +1431,16 @@ class SelectedCoursesDialog(QDialog):
         actions.addWidget(close_button)
         layout.addLayout(actions)
         self.setStyleSheet(workspace_style(self.dark_mode))
+
+    def _set_view_mode(self, index):
+        if self.view_mode_toggle.currentIndex() != index:
+            self.view_mode_toggle.setCurrentIndex(index)
+        self.content_stack.setCurrentIndex(index)
+        self.list_mode_button.setChecked(index == 0)
+        self.schedule_mode_button.setChecked(index == 1)
+        if index == 1:
+            self.schedule_view._sync_minimum_height()
+            self.schedule_view.update()
 
     @classmethod
     def _build_columns(cls, courses):
@@ -1197,7 +1704,7 @@ class SelectAccountsDialog(QDialog):
         for acc in accounts:
             name = acc["name"]
             uid = acc["username"]
-            status = "已有 Cookie" if cookies_dict.get(name) else "需要更新"
+            status = "已有 Cookie" if cookies_dict.get(name) else "使用时自动获取"
             item = QTreeWidgetItem((name, uid, status))
             item.setCheckState(0, Qt.Unchecked)
             item.acc_info = acc
@@ -1575,8 +2082,8 @@ class ProductionGlassmorphismUI(QMainWindow):
         super().__init__()
         self.setObjectName("MainWindow")
         self.setWindowTitle("CourseSelect · 选课工作台")
-        self.setGeometry(50, 50, 1200, 800)
-        self.setMinimumSize(960, 700)
+        self.interface_scale = install_interface_scale()
+        fit_window(self)
         
         self.workers = []
         self.pickup_workers = []
@@ -1610,6 +2117,7 @@ class ProductionGlassmorphismUI(QMainWindow):
         self.create_central_ui()
         self.apply_glassmorphism_style()
         self.load_initial_data()
+        self.interface_scale.apply(self)
     
     def load_settings(self):
         try:
@@ -1649,6 +2157,9 @@ class ProductionGlassmorphismUI(QMainWindow):
         settings_menu.addSeparator()
         settings_menu.addAction("并发/查询间隔").triggered.connect(self.set_request_interval)
         settings_menu.addAction("配置微信推送").triggered.connect(self.set_push_token_dialog)
+        reset_zoom = settings_menu.addAction("恢复界面缩放（Ctrl+0）")
+        reset_zoom.setShortcut("Ctrl+0")
+        reset_zoom.triggered.connect(lambda: self.interface_scale.set_scale(1.0))
         settings_menu.addSeparator()
         self.theme_action = settings_menu.addAction("切换为浅色模式" if self.dark_mode else "切换为深色模式")
         self.theme_action.triggered.connect(self.toggle_theme)
@@ -1656,8 +2167,10 @@ class ProductionGlassmorphismUI(QMainWindow):
     def create_central_ui(self):
         self.central_widget = QWidget()
         self.central_widget.setObjectName("CentralWidget")
-        self.setCentralWidget(self.central_widget)
+        self.workspace_scroll = scrollable_content(self.central_widget)
+        self.setCentralWidget(self.workspace_scroll)
         main_layout = QVBoxLayout(self.central_widget)
+        main_layout.setSizeConstraint(QLayout.SetMinAndMaxSize)
         main_layout.setContentsMargins(28, 20, 28, 20)
         main_layout.setSpacing(14)
         heading = QHBoxLayout()
@@ -1665,18 +2178,14 @@ class ProductionGlassmorphismUI(QMainWindow):
         titles.setSpacing(2)
         eyebrow = QLabel("COURSESELECT  /  WORKSPACE")
         eyebrow.setObjectName("Eyebrow")
-        eyebrow.setFixedHeight(18)
         titles.addWidget(eyebrow)
         self.title_label = QLabel("选课工作台")
         self.title_label.setObjectName("Title")
-        self.title_label.setFixedHeight(40)
         titles.addWidget(self.title_label)
         subtitle = QLabel("管理课程计划，随时掌握选课进度。")
         subtitle.setObjectName("Muted")
-        subtitle.setFixedHeight(20)
         titles.addWidget(subtitle)
-        heading.addLayout(titles)
-        heading.addStretch()
+        heading.addLayout(titles, 1)
         theme_button = QPushButton("切换外观")
         theme_button.clicked.connect(self.toggle_theme)
         heading.addWidget(theme_button)
@@ -1729,6 +2238,7 @@ class ProductionGlassmorphismUI(QMainWindow):
         footer = QHBoxLayout()
         self.footer_hint = QLabel("核对课程计划后开始 · 定时启动与推送可在设置中配置")
         self.footer_hint.setObjectName("Muted")
+        self.footer_hint.setToolTip("按住 Ctrl 滚动鼠标滚轮缩放界面；Ctrl+0 恢复 100%")
         footer.addWidget(self.footer_hint, 1)
         self.start_stop_button = QPushButton("开始选课")
         self.start_stop_button.setObjectName("Primary")
@@ -1742,35 +2252,31 @@ class ProductionGlassmorphismUI(QMainWindow):
     def _create_user_section(self):
         frame = QFrame()
         frame.setObjectName("Card")
-        layout = QHBoxLayout(frame)
+        layout = QGridLayout(frame)
         layout.setContentsMargins(18, 14, 18, 14)
         layout.setSpacing(14)
-        layout.addWidget(QLabel("当前账号"))
+        layout.addWidget(QLabel("当前账号"), 0, 0)
         self.user_combo = QComboBox()
         self.user_combo.setMinimumWidth(180)
         self.user_combo.setMinimumHeight(38)
         self.user_combo.currentTextChanged.connect(self.on_user_changed)
-        layout.addWidget(self.user_combo, 1)
+        layout.addWidget(self.user_combo, 0, 1)
         self.add_account_button = QPushButton("+")
         self.add_account_button.setToolTip("添加选课人")
         self.add_account_button.setAccessibleName("添加选课人")
         self.add_account_button.setFixedSize(38, 38)
         self.add_account_button.setFont(QFont("Segoe UI", 16, QFont.Bold))
         self.add_account_button.clicked.connect(self.new_account_dialog)
-        layout.addWidget(self.add_account_button)
+        layout.addWidget(self.add_account_button, 0, 2)
         self.user_info_label = QLabel("选择账号以查看课程计划")
         self.user_info_label.setObjectName("Muted")
-        layout.addWidget(self.user_info_label, 1)
-        self.cookie_button = QPushButton("更新 Cookie")
-        self.cookie_button.clicked.connect(self.update_cookie_dialog)
-        layout.addWidget(self.cookie_button)
+        layout.addWidget(self.user_info_label, 0, 3)
         self.selected_courses_button = QPushButton("查询已选课程")
         self.selected_courses_button.setToolTip("查询当前账号在教务系统中的已选课程")
         self.selected_courses_button.clicked.connect(self.open_selected_courses)
-        layout.addWidget(self.selected_courses_button)
-        query_button = QPushButton("查询开课数据")
-        query_button.clicked.connect(self.open_course_query)
-        layout.addWidget(query_button)
+        layout.addWidget(self.selected_courses_button, 1, 1, 1, 3)
+        layout.setColumnStretch(1, 2)
+        layout.setColumnStretch(3, 1)
         return frame
 
     def _create_courses_tab(self):
@@ -1864,10 +2370,6 @@ class ProductionGlassmorphismUI(QMainWindow):
             QMessageBox.warning(self, "未选择账号", "请先在工作台选择一个账号。")
             return
         cookies = load_cookies_dict().get(user, "").strip()
-        if not cookies:
-            QMessageBox.warning(self, "未找到 Cookie", "请先更新该账号的 Cookie 后再查询。")
-            return
-
         worker = SelectedCoursesWorker(cookies, user_name=user, parent=self)
         self.selected_courses_worker = worker
         worker.log_signal.connect(self.log_display.append)
@@ -1882,7 +2384,11 @@ class ProductionGlassmorphismUI(QMainWindow):
     def _show_selected_courses(self, user_name, courses):
         if self._closing:
             return
-        self.log_display.append(f"✓ [{user_name}] 已选课程查询完成：{len(courses)} 门")
+        self.log_display.append(
+            f"✓ [{user_name}] 已选课程查询完成：{len(courses)} 门，"
+            f"已保存到 {data_path('selected_courses.json')}")
+        if self.query_panel is not None:
+            self.query_panel.selected_courses_updated(user_name)
         dialog = SelectedCoursesDialog(self, user_name, courses)
         dialog.exec_()
         dialog.deleteLater()
@@ -1943,7 +2449,6 @@ class ProductionGlassmorphismUI(QMainWindow):
                             and not selected_courses_busy)
         self.add_account_button.setEnabled(account_editable)
         self.manage_accounts_action.setEnabled(account_editable)
-        self.cookie_button.setEnabled(account_editable)
         self.selected_courses_button.setEnabled(
             not self.is_running and not stopping and not selected_courses_busy
             and bool(self.user_combo.currentText()))
@@ -1996,6 +2501,8 @@ class ProductionGlassmorphismUI(QMainWindow):
         self.course_list_empty.setVisible(self.course_list.count() == 0)
         self.delete_course_list_empty.setVisible(self.delete_course_list.count() == 0)
         self._update_run_state()
+        if self.query_panel is not None:
+            self.query_panel.current_account_changed()
 
     def import_config_directory(self):
         path = QFileDialog.getExistingDirectory(self, "选择配置目录")
@@ -2223,14 +2730,11 @@ class ProductionGlassmorphismUI(QMainWindow):
         
         d_courses = load_delete_courses().get(u, [])
         cookies = load_cookies_dict().get(u, "")
-        if not cookies:
-            self.log_display.append("❌ 未找到Cookie，请先更新！")
-            self.stop_selection()
-            return
 
         self.pre_work_thread = PreWorkThread(cookies, d_courses, user_name=u)
         self.pre_work_thread.log_signal.connect(self.log_display.append)
-        self.pre_work_thread.finished.connect(lambda: self.launch_concurrent_workers(u, cookies))
+        self.pre_work_thread.finished.connect(
+            lambda worker=self.pre_work_thread: self.launch_concurrent_workers(u, worker.cookies))
         self._queue_worker(self.pre_work_thread)
 
     def launch_concurrent_workers(self, u, cookies):
@@ -2417,9 +2921,6 @@ class ProductionGlassmorphismUI(QMainWindow):
             return
 
         cookies = load_cookies_dict().get(u, "")
-        if not cookies:
-            QMessageBox.warning(self, "错误", "未找到Cookie，请先更新！")
-            return
 
         # 加载 courses_full.json 查找 cttId 对应的课程信息
         ctt_map = self._load_pickup_course_map()
@@ -2503,9 +3004,6 @@ class ProductionGlassmorphismUI(QMainWindow):
             return
 
         cookies = load_cookies_dict().get(u, "")
-        if not cookies:
-            QMessageBox.warning(self, "错误", "未找到 Cookie，请先更新！")
-            return
 
         # ── 输入当前课程和多个备选目标 ──
         current_ctt, ok1 = self._get_text_input("升级课程 — 第一步",

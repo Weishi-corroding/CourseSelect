@@ -3,6 +3,7 @@ accounts.json
 cookies.json
 courses.json
 delete_courses.json
+selected_courses.json
 courses_full.json
 courses_test.json
 settings.json
@@ -10,6 +11,7 @@ settings.json
 /data/cookies.json
 /data/courses.json
 /data/delete_courses.json
+/data/selected_courses.json
 /data/courses_full.json
 /data/courses_test.json
 /data/settings.json
@@ -50,12 +52,13 @@ CourseSelect.ifp
 CLAUDE.md
 dhu/
 tools/
-tests/
+tests/*
 test.py
 test_*.py
 test_pickup_debug.py
 test_captcha.py
 test_captcha_record.py
+!tests/test_review_regressions.py
 msedgedriver.exe.old
 
 # OS

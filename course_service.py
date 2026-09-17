@@ -31,6 +31,7 @@ FILE_NAMES = {
     "courses": "courses.json",
     "cookies": "cookies.json",
     "delete_courses": "delete_courses.json",
+    "selected_courses": "selected_courses.json",
 }
 FILES = {key: data_path(filename) for key, filename in FILE_NAMES.items()}
 LOG_FILE = "CoureseSelectDebug.log"
@@ -82,6 +83,10 @@ def _requests_post(url, data, cookies, headers_extra=None, timeout=15):
         headers.update(headers_extra)
     try:
         resp = session.post(url, data=data, headers=headers, timeout=timeout)
+        final_url = str(getattr(resp, "url", "") or "")
+        normalized_url = final_url.lower()
+        if "/dhu/caslogin" in normalized_url or "cas.dhu.edu.cn" in normalized_url:
+            return final_url
         return resp.text
     except requests.exceptions.Timeout:
         return "TIMEOUT"
@@ -102,7 +107,7 @@ def is_already_selected(response):
 
 # 登录态失效时教务不会返回业务 JSON，而是把请求跳回统一身份认证：响应体要么是
 # 一段带 /dhu/casLogin 的跳转脚本，要么直接就是登录页 HTML。
-SESSION_EXPIRED_MARKERS = ("/dhu/casLogin", "cas.dhu.edu.cn")
+SESSION_EXPIRED_MARKERS = ("/dhu/caslogin", "cas.dhu.edu.cn")
 
 
 def is_session_expired(response):
@@ -111,13 +116,10 @@ def is_session_expired(response):
     只认明确的登录页特征。网络异常时 _requests_post 返回空串，那不是过期，
     不能据此触发重新登录——否则一次超时就会去刷一遍账号密码。
     """
-    text = str(response or "").strip()
+    text = str(response or "").strip().lower()
     if not text:
         return False
-    if any(marker in text for marker in SESSION_EXPIRED_MARKERS):
-        return True
-    lowered = text[:512].lower()
-    return "<html" in lowered or "<!doctype html" in lowered
+    return any(marker in text for marker in SESSION_EXPIRED_MARKERS)
 
 
 def access_judge(cookies, course_code):
@@ -250,15 +252,15 @@ def parse_selected_courses_response(response):
     else:
         text = str(response or "").strip()
         if not text:
-            raise ValueError("服务器没有返回内容，请检查网络或更新 Cookie 后重试。")
+            raise ValueError("服务器没有返回内容，请检查网络后重试。")
         if text == "TIMEOUT":
             raise ValueError("查询超时，请稍后重试。")
         if is_session_expired(text):
-            raise ValueError("登录状态可能已失效，请更新 Cookie 后重试。")
+            raise ValueError("自动更新 Cookie 后仍被重定向，请检查账号密码后重试。")
         try:
             payload = json.loads(text)
         except json.JSONDecodeError as exc:
-            raise ValueError("服务器返回的数据格式无法识别，请更新 Cookie 后重试。") from exc
+            raise ValueError("服务器返回的数据格式无法识别，请稍后重试。") from exc
 
     if isinstance(payload, dict):
         success = payload.get("success")
@@ -266,7 +268,7 @@ def parse_selected_courses_response(response):
             message = payload.get("msg") or payload.get("message") or payload.get("error") or "教务系统拒绝了查询"
             raise ValueError(f"查询失败：{message}")
     elif not isinstance(payload, list):
-        raise ValueError("服务器返回的数据格式无法识别，请更新 Cookie 后重试。")
+        raise ValueError("服务器返回的数据格式无法识别，请稍后重试。")
 
     return _selected_course_rows(payload), payload
 
@@ -495,8 +497,8 @@ def refresh_cookies_for_user(user_name, report_callback=None):
         except Exception:
             pass
 
-    now = time.time()
     with _cookie_refresh_lock:
+        now = time.monotonic()
         state = _cookie_refresh_state.get(user_name)
 
         # 1) 刚有线程刷新成功 → 直接复用那份，不重复登录
@@ -520,7 +522,7 @@ def refresh_cookies_for_user(user_name, report_callback=None):
             if not cookies:
                 raise RuntimeError("未获取到有效 Cookie")
         except Exception as exc:
-            _cookie_refresh_state[user_name] = {"time": now, "ok": False, "cookies": ""}
+            _cookie_refresh_state[user_name] = {"time": time.monotonic(), "ok": False, "cookies": ""}
             _report(f"❌ [{user_name}] 自动更新 Cookie 失败: {exc}")
             return None
 
@@ -528,44 +530,11 @@ def refresh_cookies_for_user(user_name, report_callback=None):
         saved = load_cookies_dict()
         saved[user_name] = cookie_str
         save_cookies_dict(saved)
-        _cookie_refresh_state[user_name] = {"time": now, "ok": True, "cookies": cookie_str}
+        _cookie_refresh_state[user_name] = {"time": time.monotonic(), "ok": True, "cookies": cookie_str}
         _report(f"✅ [{user_name}] Cookie 已自动更新，继续执行")
         return cookie_str
 
 
-def cancelSC(cookies, courseCode, classNo):
-    target_url = "https://jwgl.dhu.edu.cn/dhu/selectcourse/cancelSC"
-    post_data = f"courseCode={courseCode}&classNo={classNo}&cancelType=2"
-    curl_cmd = [
-        "curl", target_url,
-        "-H", "User-Agent: Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Safari/537.36 Edg/143.0.0.0",
-        "-H", 'sec-ch-ua: "Microsoft Edge";v="143", "Chromium";v="143", "Not A(Brand";v="24"',
-        "-H", "sec-ch-ua-mobile: ?0",
-        "-H", 'sec-ch-ua-platform: "Windows"',
-        "-H", "Accept-Language: zh-CN,zh;q=0.9,en;q=0.8,en-GB;q=0.7,en-US;q=0.6",
-        "-H", "Accept: application/json, text/javascript, */*; q=0.01",
-        "-H", "Accept-Encoding: gzip, deflate, br, zstd",
-        "-H", "Content-Type: application/x-www-form-urlencoded;charset=UTF-8",
-        "-H", "X-Requested-With: XMLHttpRequest",
-        "-H", "Origin: https://jwgl.dhu.edu.cn",
-        "-H", "Referer: https://jwgl.dhu.edu.cn/dhu/selectcourse/toSSC",
-        "-H", "Sec-Fetch-Dest: empty",
-        "-H", "Sec-Fetch-Mode: cors",
-        "-H", "Sec-Fetch-Site: same-origin",
-        "-H", "Connection: keep-alive",
-        "-H", f"Cookie: {cookies}",
-        "--data-raw", post_data,
-        "--compressed", "-s", "--max-time", "60"
-    ]
-    try:
-        creationflags = 0
-        if hasattr(subprocess, 'CREATE_NO_WINDOW'):
-            creationflags = subprocess.CREATE_NO_WINDOW
-        result = subprocess.run(curl_cmd, capture_output=True, text=True, encoding="utf-8", timeout=65, creationflags=creationflags, stdin=subprocess.DEVNULL)
-        if result.returncode != 0: return f"CURL ERROR: {result.stderr}"
-        return result.stdout
-    except subprocess.TimeoutExpired: return "TIMEOUT"
-    except Exception as e: return f"EXCEPTION: {e}"
 def cancelSC(cookies, courseCode, classNo):
     url = "https://jwgl.dhu.edu.cn/dhu/selectcourse/cancelSC"
     post_data = urllib.parse.urlencode({
@@ -659,6 +628,46 @@ def load_delete_courses():
     except: return {}
 def save_delete_courses(data):
     _write_json(data, FILES["delete_courses"])
+
+
+_selected_courses_file_lock = threading.Lock()
+
+
+def load_selected_courses():
+    """读取所有账号共用的已选课程缓存。"""
+    try:
+        with open(ensure_data_file(FILE_NAMES["selected_courses"]), "r", encoding="utf-8") as f:
+            data = json.load(f)
+        return data if isinstance(data, dict) else {"accounts": {}}
+    except (OSError, ValueError):
+        return {"accounts": {}}
+
+
+def save_selected_courses_for_user(user_name, courses):
+    """原子更新一个账号的已选课程，同时保留文件中其他账号的数据。"""
+    if not user_name:
+        raise ValueError("账号名称不能为空")
+    with _selected_courses_file_lock:
+        data = load_selected_courses()
+        accounts = data.get("accounts")
+        if not isinstance(accounts, dict):
+            accounts = {}
+        accounts[user_name] = {
+            "updated_at": time.strftime("%Y-%m-%d %H:%M:%S"),
+            "courses": list(courses or []),
+        }
+        data = {"accounts": accounts}
+        _write_json(data, FILES["selected_courses"])
+    return data
+
+
+def selected_courses_for_user(user_name):
+    """返回账号的已选课程；从未成功查询过该账号时返回 None。"""
+    accounts = load_selected_courses().get("accounts", {})
+    entry = accounts.get(user_name) if isinstance(accounts, dict) else None
+    if not isinstance(entry, dict) or not isinstance(entry.get("courses"), list):
+        return None
+    return entry["courses"]
 
 # === PushPlus 推送 ===
 def send_push_notification(token, title, content):
