@@ -17,6 +17,8 @@ import requests
 import threading
 from requests.adapters import HTTPAdapter
 
+from atomic_json import atomic_write_json
+
 if sys.stdin is None:
     try:
         sys.stdin = open(os.devnull, 'r')
@@ -83,6 +85,38 @@ def _requests_post(url, data, cookies, headers_extra=None, timeout=15):
         return "TIMEOUT"
     except Exception:
         return ""
+
+# 教务系统"这门课已经选过"的返回提示语。命中说明目标已达成，工作线程应当
+# 结束而不是继续轮询——否则 accessJudge 会一直失败，日志无限刷"权限检查未通过"。
+# 只匹配完整短语：像"已选人数"这类消息里也含"已选"，不能用短标记。
+ALREADY_SELECTED_MARKERS = ("已经选了", "不允许再次选择")
+
+
+def is_already_selected(response):
+    """判断教务响应是否表示"这门课已经选过了"。"""
+    text = str(response)
+    return any(marker in text for marker in ALREADY_SELECTED_MARKERS)
+
+
+# 登录态失效时教务不会返回业务 JSON，而是把请求跳回统一身份认证：响应体要么是
+# 一段带 /dhu/casLogin 的跳转脚本，要么直接就是登录页 HTML。
+SESSION_EXPIRED_MARKERS = ("/dhu/casLogin", "cas.dhu.edu.cn")
+
+
+def is_session_expired(response):
+    """判断教务响应是否表示 Cookie 已失效（被跳回统一登录页）。
+
+    只认明确的登录页特征。网络异常时 _requests_post 返回空串，那不是过期，
+    不能据此触发重新登录——否则一次超时就会去刷一遍账号密码。
+    """
+    text = str(response or "").strip()
+    if not text:
+        return False
+    if any(marker in text for marker in SESSION_EXPIRED_MARKERS):
+        return True
+    lowered = text[:512].lower()
+    return "<html" in lowered or "<!doctype html" in lowered
+
 
 def access_judge(cookies, course_code):
     """
@@ -151,6 +185,88 @@ def query_course_info(cookies, course_code):
     )
     extra = {"Referer": "https://jwgl.dhu.edu.cn/dhu/selectcourse/toSCC"}
     return _requests_post(url, post_data, cookies, headers_extra=extra, timeout=10)
+
+
+def query_selected_courses(cookies):
+    """查询当前 Cookie 对应账号的已选课程。
+
+    ``initSelCourses`` 是已选课程页面（``toSSC``）加载列表时使用的
+    XMLHttpRequest 接口。该请求没有表单参数；保留空请求体和页面 Referer，
+    使其与浏览器中的请求保持一致。
+
+    返回教务系统原始响应文本，便于界面层统一处理 JSON、登录失效和超时提示。
+    """
+    url = "https://jwgl.dhu.edu.cn/dhu/selectcourse/initSelCourses"
+    extra = {
+        "Referer": "https://jwgl.dhu.edu.cn/dhu/selectcourse/toSSC",
+        "Content-Length": "0",
+        "Sec-Fetch-Dest": "empty",
+        "Sec-Fetch-Mode": "cors",
+        "Sec-Fetch-Site": "same-origin",
+    }
+    return _requests_post(url, "", cookies, headers_extra=extra, timeout=15)
+
+
+# initSelCourses 把已选课程放在 enrollCourses 里。同一响应里的 selectedCourses
+# 是"第一次选课志愿"，对应页面上另一张表，不能拿来当已选课程。其余键用于兼容
+# 教务端返回结构的调整。
+_SELECTED_COURSE_KEYS = (
+    "enrollCourses", "aaData", "data", "rows", "result", "courses", "list", "object",
+)
+
+
+def _selected_course_rows(payload):
+    """从教务接口常见的 JSON 结构中取出课程行。"""
+    if isinstance(payload, list):
+        return payload
+    if not isinstance(payload, dict):
+        return []
+
+    for key in _SELECTED_COURSE_KEYS:
+        value = payload.get(key)
+        if isinstance(value, dict):
+            rows = _selected_course_rows(value)
+            if rows:
+                return rows
+        elif isinstance(value, list):
+            # 命中即返回：enrollCourses 为空就是"确实没选课"，不能再去翻其它键
+            return value
+
+    # 有些接口在只返回一门课程时会直接把该课程对象放在顶层。
+    if any(key in payload for key in ("courseCode", "kcbh", "cttId", "classNo")):
+        return [payload]
+    return []
+
+
+def parse_selected_courses_response(response):
+    """解析 ``initSelCourses`` 响应并返回 ``(courses, payload)``。
+
+    ``courses`` 始终是列表；异常响应会抛出带有可直接展示给用户的 ``ValueError``。
+    """
+    if isinstance(response, (dict, list)):
+        payload = response
+    else:
+        text = str(response or "").strip()
+        if not text:
+            raise ValueError("服务器没有返回内容，请检查网络或更新 Cookie 后重试。")
+        if text == "TIMEOUT":
+            raise ValueError("查询超时，请稍后重试。")
+        if is_session_expired(text):
+            raise ValueError("登录状态可能已失效，请更新 Cookie 后重试。")
+        try:
+            payload = json.loads(text)
+        except json.JSONDecodeError as exc:
+            raise ValueError("服务器返回的数据格式无法识别，请更新 Cookie 后重试。") from exc
+
+    if isinstance(payload, dict):
+        success = payload.get("success")
+        if success is False or str(success).lower() == "false":
+            message = payload.get("msg") or payload.get("message") or payload.get("error") or "教务系统拒绝了查询"
+            raise ValueError(f"查询失败：{message}")
+    elif not isinstance(payload, list):
+        raise ValueError("服务器返回的数据格式无法识别，请更新 Cookie 后重试。")
+
+    return _selected_course_rows(payload), payload
 
 def _log_to_file(msg):
     try:
@@ -352,6 +468,69 @@ def get_cookies(name, password, report_callback=None, browser_type=None):
             pass
         _report("--- 流程结束 ---")
 
+# ── Cookie 自动续期 ───────────────────────────────────────────────
+# 抢课/捡漏线程会并行跑好几个，它们手里的 Cookie 是同一份，往往在同一时刻一起
+# 过期。若每个线程各自登录一遍，既浪费又会撞上 CAS 的登录风控（连续失败可能锁号）。
+# 所以这里用一把全局锁 + 冷却窗口：一个账号在一个窗口内只真正登录一次，其余
+# 线程直接复用刚拿到的新 Cookie；登录失败则进入更长的冷却期，避免狂试密码。
+_cookie_refresh_lock = threading.Lock()
+_cookie_refresh_state = {}  # 账号名 -> {"time": 时间戳, "ok": 是否成功, "cookies": Cookie 串}
+_COOKIE_REFRESH_REUSE_WINDOW = 30   # 秒：刚成功刷新过就复用，不再登录
+_COOKIE_REFRESH_FAIL_COOLDOWN = 60  # 秒：刷新失败后的冷静期
+
+
+def refresh_cookies_for_user(user_name, report_callback=None):
+    """用 accounts.json 里的账号密码重新登录，把新 Cookie 写回 cookies.json。
+
+    返回最新 Cookie 串；账号缺失、登录失败或还在冷却期内时返回 None，
+    调用方应当退避几秒后重试（下一轮循环会再调一次）。
+    """
+    def _report(msg):
+        _log_to_file(msg)
+        try:
+            if report_callback:
+                report_callback(msg)
+        except Exception:
+            pass
+
+    now = time.time()
+    with _cookie_refresh_lock:
+        state = _cookie_refresh_state.get(user_name)
+
+        # 1) 刚有线程刷新成功 → 直接复用那份，不重复登录
+        if state and state["ok"] and now - state["time"] < _COOKIE_REFRESH_REUSE_WINDOW:
+            return state["cookies"]
+
+        # 2) 上次失败还在冷却期 → 本轮放弃，避免连续输错密码把账号撞锁
+        if state and not state["ok"] and now - state["time"] < _COOKIE_REFRESH_FAIL_COOLDOWN:
+            return None
+
+        account = next((a for a in load_accounts() if a.get("name") == user_name), None)
+        if not account or not account.get("username") or not account.get("password"):
+            _cookie_refresh_state[user_name] = {"time": now, "ok": False, "cookies": ""}
+            _report(f"⚠️ [{user_name}] 未在 accounts.json 找到账号密码，无法自动更新 Cookie")
+            return None
+
+        _report(f"🔄 [{user_name}] 检测到 Cookie 已失效，正在自动重新登录…")
+        try:
+            cookies = get_cookies(account["username"], account["password"],
+                                  report_callback=_report)
+            if not cookies:
+                raise RuntimeError("未获取到有效 Cookie")
+        except Exception as exc:
+            _cookie_refresh_state[user_name] = {"time": now, "ok": False, "cookies": ""}
+            _report(f"❌ [{user_name}] 自动更新 Cookie 失败: {exc}")
+            return None
+
+        cookie_str = "; ".join(f"{c['name']}={c['value']}" for c in cookies)
+        saved = load_cookies_dict()
+        saved[user_name] = cookie_str
+        save_cookies_dict(saved)
+        _cookie_refresh_state[user_name] = {"time": now, "ok": True, "cookies": cookie_str}
+        _report(f"✅ [{user_name}] Cookie 已自动更新，继续执行")
+        return cookie_str
+
+
 def cancelSC(cookies, courseCode, classNo):
     target_url = "https://jwgl.dhu.edu.cn/dhu/selectcourse/cancelSC"
     post_data = f"courseCode={courseCode}&classNo={classNo}&cancelType=2"
@@ -447,30 +626,37 @@ def sccourse(cookies, courseid, cap_code=""):
         return "CURL ERROR: empty response"
     return result
 
+def _write_json(data, filepath):
+    """原子写入单个数据文件（临时文件 + os.replace，见 atomic_json）。
+
+    这些文件都是"整体状态"（账号表 / cookie / 待选待退清单），没有增量合并
+    的语义，但同样不能写到一半失败把原文件截断——这几个文件丢了就没有备份。
+    """
+    atomic_write_json(data, filepath, indent=4)
 def load_accounts():
     try:
         with open(FILES["accounts"], "r", encoding="utf-8") as f: return json.load(f).get("accounts", [])
     except: return []
 def save_accounts(data):
-    with open(FILES["accounts"], "w", encoding="utf-8") as f: json.dump({"accounts": data}, f, ensure_ascii=False, indent=4)
+    _write_json({"accounts": data}, FILES["accounts"])
 def load_courses():
     try:
         with open(FILES["courses"], "r", encoding="utf-8") as f: return json.load(f)
     except: return {}
 def save_courses(data):
-    with open(FILES["courses"], "w", encoding="utf-8") as f: json.dump(data, f, ensure_ascii=False, indent=4)
+    _write_json(data, FILES["courses"])
 def load_cookies_dict():
     try:
         with open(FILES["cookies"], "r", encoding="utf-8") as f: return json.load(f)
     except: return {}
 def save_cookies_dict(data):
-    with open(FILES["cookies"], "w", encoding="utf-8") as f: json.dump(data, f, ensure_ascii=False, indent=4)
+    _write_json(data, FILES["cookies"])
 def load_delete_courses():
     try:
         with open(FILES["delete_courses"], "r", encoding="utf-8") as f: return json.load(f)
     except: return {}
 def save_delete_courses(data):
-    with open(FILES["delete_courses"], "w", encoding="utf-8") as f: json.dump(data, f, ensure_ascii=False, indent=4)
+    _write_json(data, FILES["delete_courses"])
 
 # === PushPlus 推送 ===
 def send_push_notification(token, title, content):

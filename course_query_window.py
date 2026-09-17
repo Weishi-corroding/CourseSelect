@@ -32,6 +32,7 @@ from functools import lru_cache
 from course_fetcher import (
     fetch_course_list, fetch_course_timetable, load_cookies_dict,
     cleanup_fetch_session, _parse_timetable_html, SessionExpired,
+    load_existing_courses, merge_courses, save_json,
 )
 # 自动重新登录依赖
 from course_service import get_cookies, load_accounts, save_cookies_dict
@@ -217,10 +218,24 @@ class FetchCoursesThread(InterruptibleThread):
 
             # 保存到默认文件
             output_path = "courses_full.json"
-            with open(output_path, "w", encoding="utf-8") as f:
-                json.dump(output, f, ensure_ascii=False, indent=2)
+            if self.course_codes is not None:
+                # 指定课程抓取只刷新这几门，其余课程必须原样保留，
+                # 不能拿子集覆盖整个数据文件。
+                existing = load_existing_courses(output_path)
+                if existing:
+                    output["courses"] = merge_courses(existing, results)
+                    output["meta"]["total_courses"] = len(output["courses"])
+                    output["meta"]["refreshed_count"] = len(results)
+                    output["meta"]["merged_with_existing"] = True
+            save_json(output, output_path)
 
-            self.progress.emit(f"✅ 抓取完成！{len(results)} 门课程已保存到 {output_path}")
+            total = len(output["courses"])
+            if output["meta"].get("merged_with_existing"):
+                self.progress.emit(
+                    f"✅ 抓取完成！本次刷新 {len(results)} 门，"
+                    f"{output_path} 现共 {total} 门课程（其余课程已保留）")
+            else:
+                self.progress.emit(f"✅ 抓取完成！{total} 门课程已保存到 {output_path}")
             self.finished_signal.emit(output)
 
         except Exception as e:
