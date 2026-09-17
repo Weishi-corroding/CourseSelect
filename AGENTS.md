@@ -44,6 +44,24 @@ writes use `data/`.  Runtime data is intentionally ignored by Git; the
 versioned teaching-plan snapshots under `data/teaching_plans/` are the
 exception.
 
+## Course-selection HTTP API
+
+The endpoints under `/dhu/selectcourse/` are mirrored from the pages' own scripts in
+`dhu/`. Treat those scripts as the authority when a request parameter is unclear —
+guessing a value can fail silently rather than raise.
+
+`cancelSC` is the known trap. Its `cancelType` selects *which table* the drop applies to:
+`1` for `enrollCourses` (已选课程), `2` for `selectedCourses` (第一次选课志愿), matching
+the `cancelSC(this, N)` calls in `dhu/seeselectedcourse.js`. The wrong value does not
+error — the server looks in the other table, finds nothing, returns `{"success": true}`,
+and drops nothing, so a broken drop looks successful in the logs and only shows up as a
+course that refuses to go away. Everything this application drops is an enrolled course,
+so `cancelType` is hard-coded to `1`.
+
+`cancelType=2` was shipped in release 1.3.0 (introduced by `cce0360`, 2025-12-30), after
+being correct in 1.0 / 1.2.1. Verify a drop end-to-end against the live system, not just
+by its `success` field, whenever this call site changes.
+
 ## Validation
 
 After modifying the downloader or data, run:

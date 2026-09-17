@@ -536,11 +536,15 @@ def refresh_cookies_for_user(user_name, report_callback=None):
 
 
 def cancelSC(cookies, courseCode, classNo):
+    # cancelType 必须与教务页面上课程所在的那张表一致（见 dhu/seeselectedcourse.js
+    # cancelSC()）：enrollCourses（已选课程）用 1，selectedCourses（第一次选课志愿）用 2。
+    # 传错值不会报错——服务端在另一张表里找不到这门课，直接返回 {"success": true}
+    # 却什么都没退，退课会静默失效。本项目的退课目标始终是已选课程，固定用 1。
     url = "https://jwgl.dhu.edu.cn/dhu/selectcourse/cancelSC"
     post_data = urllib.parse.urlencode({
         "courseCode": courseCode,
         "classNo": classNo,
-        "cancelType": "2",
+        "cancelType": "1",
     })
     extra = {"Referer": "https://jwgl.dhu.edu.cn/dhu/selectcourse/toSSC"}
     result = _requests_post(url, post_data, cookies, headers_extra=extra, timeout=60)
