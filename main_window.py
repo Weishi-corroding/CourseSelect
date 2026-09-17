@@ -27,12 +27,51 @@ from course_service import (
     load_accounts, save_accounts, load_courses, save_courses,
     load_cookies_dict, save_cookies_dict, load_delete_courses, save_delete_courses,
     get_cookies, sccourse, cancelSC, send_push_notification,
-    query_course_info, access_judge, cleanup_thread_session
+    query_course_info, access_judge, cleanup_thread_session, is_already_selected,
+    query_selected_courses, parse_selected_courses_response,
+    is_session_expired, refresh_cookies_for_user,
 )
 from data_paths import data_path, ensure_data_dir, ensure_data_file
 
 file_lock = QMutex()
 from ui_components import BufferedLogView, InterruptibleThread, workspace_style
+
+
+class SessionRefreshMixin:
+    """Cookie 失效时自动重新登录，让本线程带着新 Cookie 继续干活。
+
+    教务把请求跳回统一登录页（响应里带 /dhu/casLogin 或登录页 HTML）就说明
+    这份 Cookie 过期了。以前这种情况只会一直刷"权限检查未通过"，线程空转到被
+    手动停掉；现在由各线程自己在原地重新登录并换掉 self.cookies。
+
+    子类需要提供：user_name（账号名，对应 accounts.json / cookies.json 的键，
+    SingleCourseWorker 存在 user_display_name 里）、可写的 cookies、log_signal。
+    """
+
+    def refresh_session(self):
+        """重新登录当前账号并替换 self.cookies。成功返回 True。"""
+        user_name = (getattr(self, "user_name", "")
+                     or getattr(self, "user_display_name", ""))
+        if not user_name:
+            return False
+        new_cookies = refresh_cookies_for_user(
+            user_name, report_callback=self.log_signal.emit)
+        if not new_cookies:
+            return False
+        self.cookies = new_cookies
+        return True
+
+    def handle_expired_session(self, label=""):
+        """登录态失效时的统一处理：自动更新 Cookie。
+
+        返回 True 表示已换上新 Cookie，调用方可以直接重试刚才那步；
+        返回 False 表示暂时没拿到（冷却中或账号密码不对），调用方应退避几秒。
+        """
+        if self.refresh_session():
+            return True
+        self.log_signal.emit(
+            f"⚠️ [{label}] Cookie 已失效，自动更新未成功，稍后重试")
+        return False
 
 
 class DeletableListWidget(QListWidget):
@@ -47,26 +86,33 @@ class DeletableListWidget(QListWidget):
             return
         super().keyPressEvent(event)
 
-class SingleCourseWorker(InterruptibleThread):
+class SingleCourseWorker(SessionRefreshMixin, InterruptibleThread):
     """单门课程抢课线程 - 智能防风控版"""
     log_signal = pyqtSignal(str)
     success_signal = pyqtSignal(str)
     finished_signal = pyqtSignal(str)
     captcha_signal = pyqtSignal()  # 验证码请求信号
 
-    def __init__(self, cookies, course_id, user_display_name, interval=0.5, push_token=""):
+    def __init__(self, cookies, course_id, user_display_name, interval=0.5, push_token="",
+                 course_name=""):
         super().__init__()
         self.cookies = cookies
         self.course_id = course_id
         self.user_display_name = user_display_name
         self.interval = interval
         self.push_token = push_token
+        # 课程名称来自 courses_full.json，仅用于日志可读性；缺失时只显示 cttId
+        self.course_name = course_name or ""
         self.is_running = True
         self.retry_count = 0
         self.empty_count = 0
         self.use_cap_code = False  # 下次请求是否携带验证码参数
         self.captcha_event = threading.Event()
         self.captcha_code = ""
+
+    def display_name(self):
+        """日志里代表本线程的标签：`291825 高等数学`，没有课程名时就只有 cttId。"""
+        return f"{self.course_id} {self.course_name}".strip()
 
     def _wait_for_captcha(self, timeout=120):
         """可中断的验证码等待，每 500ms 检查一次停止标志"""
@@ -80,7 +126,7 @@ class SingleCourseWorker(InterruptibleThread):
 
     def run(self):
         try:
-            self.log_signal.emit(f"🔥 线程启动: 目标课程 [{self.course_id}]")
+            self.log_signal.emit(f"🔥 线程启动: 目标课程 [{self.display_name()}]")
             while self.is_running:
                 try:
                     # 检测到需验证码时，下次请求携带 capCode=1234 绕过
@@ -90,6 +136,12 @@ class SingleCourseWorker(InterruptibleThread):
                     self.retry_count += 1
                     result_str = str(result).strip()
 
+                    # Cookie 过期时选课请求被跳回登录页 → 自动重新登录后立刻重试
+                    if is_session_expired(result):
+                        if not self.handle_expired_session(self.display_name()):
+                            self.msleep(5000)
+                        continue
+
                     if not result_str:
                         self.handle_soft_ban("空响应")
                         continue
@@ -98,7 +150,7 @@ class SingleCourseWorker(InterruptibleThread):
                         res_json = json.loads(result_str)
                         if res_json.get("msg") == "F" or res_json.get("capType") == "Empty":
                             # --- 验证码处理：弹窗请求用户输入 ---
-                            self.log_signal.emit(f"⚠️ [{self.course_id}] 需要验证码，正在请求用户输入...")
+                            self.log_signal.emit(f"⚠️ [{self.display_name()}] 需要验证码，正在请求用户输入...")
                             self.captcha_code = ""
                             self.captcha_event.clear()
                             self.captcha_signal.emit()
@@ -106,7 +158,7 @@ class SingleCourseWorker(InterruptibleThread):
                                 cap = self.captcha_code
                                 self.captcha_code = ""
                                 if cap:
-                                    self.log_signal.emit(f"📝 [{self.course_id}] 已获取验证码，重新提交...")
+                                    self.log_signal.emit(f"📝 [{self.display_name()}] 已获取验证码，重新提交...")
                                     result = sccourse(self.cookies, self.course_id, cap)
                                     self.retry_count += 1
                                     result_str = str(result).strip()
@@ -117,11 +169,11 @@ class SingleCourseWorker(InterruptibleThread):
                                             pass
                                     # fall through to normal result check below
                                 else:
-                                    self.log_signal.emit(f"⚠️ [{self.course_id}] 验证码为空，跳过")
+                                    self.log_signal.emit(f"⚠️ [{self.display_name()}] 验证码为空，跳过")
                                     self.msleep(1000)
                                     continue
                             else:
-                                self.log_signal.emit(f"⚠️ [{self.course_id}] 验证码输入超时(120s)，继续轮询")
+                                self.log_signal.emit(f"⚠️ [{self.display_name()}] 验证码输入超时(120s)，继续轮询")
                                 self.msleep(1000)
                                 continue
                         is_success = res_json.get("success") is True and res_json.get("msg") != "F"
@@ -133,16 +185,22 @@ class SingleCourseWorker(InterruptibleThread):
                     if is_success:
                         self.handle_success()
                         break
+                    elif is_already_selected(result_str):
+                        # 已经选上了（可能是在教务端手动选的）→ 继续轮询没意义，收工
+                        self.log_signal.emit(
+                            f"✅ [{self.display_name()}] 该课程已选中，线程结束。"
+                            f"（教务返回：{result_str.strip()[:120]}）")
+                        break
                     elif "Full" in result_str or "满" in result_str:
                         if self.retry_count % 10 == 0:
-                            self.log_signal.emit(f"⏳ [{self.course_id}] 人数已满..., 尝试 (第{self.retry_count}次)")
+                            self.log_signal.emit(f"⏳ [{self.display_name()}] 人数已满..., 尝试 (第{self.retry_count}次)")
                     elif "TIMEOUT" in result_str:
-                        self.log_signal.emit(f"⚠️ [{self.course_id}] 请求超时")
+                        self.log_signal.emit(f"⚠️ [{self.display_name()}] 请求超时")
                     else:
                         if self.retry_count % 5 == 0:
-                            self.log_signal.emit(f"📝 [{self.course_id}] 结果: {result_str[:60]}...")
+                            self.log_signal.emit(f"📝 [{self.display_name()}] 结果: {result_str[:60]}...")
                 except Exception as e:
-                    self.log_signal.emit(f"❌ [{self.course_id}] 线程异常: {e}")
+                    self.log_signal.emit(f"❌ [{self.display_name()}] 线程异常: {e}")
 
                 if self.interval > 0:
                     jitter = random.uniform(0, self.interval * 0.6)
@@ -156,15 +214,15 @@ class SingleCourseWorker(InterruptibleThread):
         self.empty_count += 1
         if self.empty_count >= 3:
             sleep_time = random.uniform(10, 20) 
-            self.log_signal.emit(f"🛑 [{self.course_id}] 检测到{reason}，强制避让 {sleep_time:.1f}秒...")
+            self.log_signal.emit(f"🛑 [{self.display_name()}] 检测到{reason}，强制避让 {sleep_time:.1f}秒...")
             self.msleep(int(sleep_time * 1000))
             self.empty_count = 0
         else:
-            self.log_signal.emit(f"⚠️ [{self.course_id}] {reason}，慢速重试...")
+            self.log_signal.emit(f"⚠️ [{self.display_name()}] {reason}，慢速重试...")
             self.msleep(2000) 
 
     def handle_success(self):
-        msg = f"✅ [{self.course_id}] 抢课成功！(第{self.retry_count}次)"
+        msg = f"✅ [{self.display_name()}] 抢课成功！(第{self.retry_count}次)"
         self.log_signal.emit(msg)
         self.success_signal.emit(self.course_id)
         if self.push_token:
@@ -186,13 +244,14 @@ class SingleCourseWorker(InterruptibleThread):
 
 
 # === 捡漏模式工作线程 (修复版) ===
-class PickUpWorker(InterruptibleThread):
+class PickUpWorker(SessionRefreshMixin, InterruptibleThread):
     """捡漏模式线程：完全模拟 [权限检查 -> 查询] 循环"""
     log_signal = pyqtSignal(str)
     success_signal = pyqtSignal(str)
     captcha_signal = pyqtSignal()
 
-    def __init__(self, cookies, course_code, target_ctt_ids, user_name, interval=1.0, push_token=""):
+    def __init__(self, cookies, course_code, target_ctt_ids, user_name, interval=1.0, push_token="",
+                 course_name="", ctt_info=None):
         super().__init__()
         self.cookies = cookies
         self.course_code = course_code
@@ -200,11 +259,31 @@ class PickUpWorker(InterruptibleThread):
         self.user_name = user_name
         self.interval = interval
         self.push_token = push_token
+        # 课程名称来自 courses_full.json，仅用于日志可读性；缺失时退回课程代码
+        self.course_name = course_name or ""
+        self.ctt_info = ctt_info or {}   # cttId → {kcbh, kcmc}
         self.is_running = True
         self.check_count = 0
         self.use_cap_code = False
         self.captcha_event = threading.Event()
         self.captcha_code = ""
+
+    def display_name(self):
+        """日志里代表本线程的标签：课程名优先，退回课程代码。"""
+        return self.course_name or self.course_code
+
+    def target_label(self, ctt_id):
+        """把 cttId 渲染成 `291825 高等数学` 便于辨认。"""
+        info = self.ctt_info.get(str(ctt_id)) or {}
+        name = info.get("kcmc") or self.course_name
+        return f"{ctt_id} {name}".strip() if name else str(ctt_id)
+
+    def _stop_already_selected(self, response):
+        """课程已在选课名单里 → 目标已达成，结束本线程。"""
+        self.log_signal.emit(
+            f"✅ [{self.display_name()}] 该课程已选中，无需继续捡漏，线程结束。"
+            f"（教务返回：{str(response).strip()[:120]}）")
+        self.stop()
 
     def _wait_for_captcha(self, timeout=120):
         """可中断的验证码等待，每 500ms 检查一次停止标志"""
@@ -218,8 +297,8 @@ class PickUpWorker(InterruptibleThread):
 
     def run(self):
         try:
-            self.log_signal.emit(f"🕵️‍♂️ 捡漏模式启动: 监控课程代码 [{self.course_code}]")
-            self.log_signal.emit(f"🎯 包含目标班级(cttId): {self.target_ctt_ids}")
+            self.log_signal.emit(f"🕵️‍♂️ 捡漏模式启动: 监控课程 [{self.course_code}] {self.course_name}".rstrip())
+            self.log_signal.emit(f"🎯 包含目标班级(cttId): " + "、".join(self.target_label(c) for c in self.target_ctt_ids))
 
             while self.is_running:
                 try:
@@ -228,9 +307,21 @@ class PickUpWorker(InterruptibleThread):
                     # self.log_signal.emit("Checking access...") # 日志太多可注释
                     judge_res = access_judge(self.cookies, self.course_code)
 
+                    # 已经选过这门课 → 继续轮询毫无意义，直接收工
+                    if is_already_selected(judge_res):
+                        self._stop_already_selected(judge_res)
+                        break
+
+                    # 返回 /dhu/casLogin… 说明 Cookie 过期了（不是被风控），
+                    # 自动重新登录换成新 Cookie 后立刻重来，不要再空刷警告
+                    if is_session_expired(judge_res):
+                        if not self.handle_expired_session(self.display_name()):
+                            self.msleep(5000)
+                        continue
+
                     # 如果鉴权失败（比如被登出、风控、或返回 false），则不进行下一步查询
                     if '"success":true' not in str(judge_res):
-                        self.log_signal.emit(f"⚠️ 权限检查未通过: {str(judge_res)}... (可能已失效或被拦截)")
+                        self.log_signal.emit(f"⚠️ 权限检查未通过 [{self.display_name()}]: {str(judge_res)}... (可能已失效或被拦截)")
                         self.msleep(5000) # 冷却一下
                         continue
 
@@ -241,6 +332,12 @@ class PickUpWorker(InterruptibleThread):
                     # === 步骤 2: 获取列表 (initACC) ===
                     res_str = query_course_info(self.cookies, self.course_code)
                     self.check_count += 1
+
+                    # 查询也被跳回登录页 → 同一份 Cookie 已过期，重新登录后重来
+                    if is_session_expired(res_str):
+                        if not self.handle_expired_session(self.display_name()):
+                            self.msleep(5000)
+                        continue
 
                     # 解析数据
                     try:
@@ -272,6 +369,12 @@ class PickUpWorker(InterruptibleThread):
                                         self.use_cap_code = False
                                         sc_res = sccourse(self.cookies, ctt_id, cap)
 
+                                        # Cookie 过期 → 自动重登；空位还在，下一轮会再抢
+                                        if is_session_expired(sc_res):
+                                            if not self.handle_expired_session(self.display_name()):
+                                                self.msleep(5000)
+                                            continue
+
                                         # 检测是否需要验证码
                                         try:
                                             sc_json = json.loads(sc_res)
@@ -301,14 +404,21 @@ class PickUpWorker(InterruptibleThread):
 
                                         if "true" in str(sc_res) or "成功" in str(sc_res):
                                             self.handle_success(ctt_id, class_no, course_name)
+                                        elif is_already_selected(sc_res):
+                                            # 已选上（可能是在教务端手动选的）→ 收工
+                                            self._stop_already_selected(sc_res)
+                                            break
                                         else:
-                                            self.log_signal.emit(f"❌ 抢课失败: {sc_res}")
+                                            self.log_signal.emit(f"❌ [{course_name}] 班级[{class_no}] 抢课失败: {sc_res}")
                                     else:
                                         if self.check_count % 20 == 0:
                                             self.log_signal.emit(f"👀 ({self.check_count})监控中... [{course_name}][{class_no}] 满员 ({enroll_cnt}/{max_cnt})")
 
                             if not found_target and self.check_count % 10 == 0:
-                                 self.log_signal.emit(f"⚠️ 警告: 未找到目标ID。请确认CourseCode {self.course_code} 正确。")
+                                 self.log_signal.emit(
+                                     f"⚠️ [{self.display_name()}] 警告: 未找到目标班级"
+                                     f"（{ '、'.join(str(c) for c in self.target_ctt_ids) }）。"
+                                     f"请确认CourseCode {self.course_code} 正确。")
 
                     except json.JSONDecodeError:
                         if not res_str:
@@ -325,7 +435,7 @@ class PickUpWorker(InterruptibleThread):
                     jitter = random.uniform(0, self.interval * 0.5)
                     self.msleep(int((self.interval + jitter) * 1000))
 
-            self.log_signal.emit(f"⏹️ 捡漏监控停止: {self.course_code}")
+            self.log_signal.emit(f"⏹️ 捡漏监控停止: {self.course_code} {self.course_name}".rstrip())
         finally:
             # 释放线程本地的 HTTP 连接池
             cleanup_thread_session()
@@ -363,7 +473,7 @@ class PickUpWorker(InterruptibleThread):
 
 
 # === 升级课程线程 ===
-class UpgradeWorker(InterruptibleThread):
+class UpgradeWorker(SessionRefreshMixin, InterruptibleThread):
     """
     升级课程：监控目标课程，发现空位时先退掉旧课、再选新课。
     流程：initACC(kcbh_target) → 发现空位 →
@@ -487,6 +597,10 @@ class UpgradeWorker(InterruptibleThread):
                         self.msleep(random.randint(200, 500))
                         res_str = query_course_info(self.cookies, target_kcbh)
                         self.check_count += 1
+                        # 查询被跳回登录页 → Cookie 过期，自动重登后换下一门备选
+                        if is_session_expired(res_str):
+                            self.handle_expired_session(self.user_name)
+                            continue
                         data = json.loads(res_str)
                     except json.JSONDecodeError:
                         if self.check_count % 5 == 0:
@@ -522,7 +636,11 @@ class UpgradeWorker(InterruptibleThread):
                             cancel_res = cancelSC(
                                 self.cookies, current_info["kcbh"], current_info["classNo"]
                             )
-                            self.log_signal.emit(f"📝 退课结果: {cancel_res}")
+                            # 退课请求被跳回登录页 → 先自动重登，本轮作废（旧课还没退，下轮会再退）
+                            if is_session_expired(cancel_res):
+                                self.handle_expired_session(self.user_name)
+                                break
+                            self.log_signal.emit(f"📝 退课结果 [{current_name}]: {cancel_res}")
                             cancel_text = re.sub(r"\s+", "", str(cancel_res))
                             current_course_dropped = (
                                 '"success":true' in cancel_text or "成功" in cancel_text
@@ -530,10 +648,15 @@ class UpgradeWorker(InterruptibleThread):
                             if not current_course_dropped:
                                 self.log_signal.emit("⚠️ 退课可能失败，仍尝试选课...")
 
-                        self.log_signal.emit(f"🚀 发起选课请求 -> {target_ctt_id}")
+                        self.log_signal.emit(f"🚀 发起选课请求 -> {target_ctt_id} {target_name}")
                         cap = "1234" if self.use_cap_code else ""
                         self.use_cap_code = False
                         sc_res = sccourse(self.cookies, target_ctt_id, cap)
+
+                        # Cookie 过期 → 自动重登；空位还在，下一轮再抢
+                        if is_session_expired(sc_res):
+                            self.handle_expired_session(self.user_name)
+                            break
 
                         try:
                             sc_json = json.loads(sc_res)
@@ -563,7 +686,16 @@ class UpgradeWorker(InterruptibleThread):
                             self.finished_signal.emit()
                             return
 
-                        self.log_signal.emit(f"❌ 选课失败: {sc_res}")
+                        if is_already_selected(sc_res):
+                            # 备选课程已在选课名单里 → 升级目标已达成，收工
+                            self.log_signal.emit(
+                                f"✅ [{target_name}] 该课程已选中，升级目标已达成，线程结束。"
+                                f"（教务返回：{str(sc_res).strip()[:120]}）")
+                            self.is_running = False
+                            self.finished_signal.emit()
+                            return
+
+                        self.log_signal.emit(f"❌ [{target_name}] 选课失败: {sc_res}")
                         self.log_signal.emit("💡 该备选课程可能已被抢走，继续检查其他备选...")
 
                 if not found_vacancy and self.check_count % 10 == 0:
@@ -583,14 +715,15 @@ class UpgradeWorker(InterruptibleThread):
     def stop(self):
         super().stop()
 
-class PreWorkThread(InterruptibleThread):
+class PreWorkThread(SessionRefreshMixin, InterruptibleThread):
     log_signal = pyqtSignal(str)
     finished_signal = pyqtSignal()
-    def __init__(self, cookies, delete_list, interval=1):
+    def __init__(self, cookies, delete_list, interval=1, user_name=""):
         super().__init__()
         self.cookies = cookies
         self.delete_list = delete_list
         self.interval = interval
+        self.user_name = user_name
     def run(self):
         try:
             if self.delete_list:
@@ -599,11 +732,17 @@ class PreWorkThread(InterruptibleThread):
                 if not self.is_running:
                     break
                 cc, cn = item.get("courseCode", ""), item.get("classNo", "")
-                self.log_signal.emit(f"⏳ 正在删除: {cc} (班序: {cn})")
-                try:
-                    self.log_signal.emit(f"  📝 结果: {cancelSC(self.cookies, cc, cn)}")
-                except Exception as e:
-                    self.log_signal.emit(f"  ⚠️ 异常: {e}")
+                # Cookie 过期时退课请求会被跳回登录页；换上新 Cookie 后把这门课再退一次
+                for _attempt in range(2):
+                    self.log_signal.emit(f"⏳ 正在删除: {cc} (班序: {cn})")
+                    try:
+                        result = cancelSC(self.cookies, cc, cn)
+                        self.log_signal.emit(f"  📝 结果: {result}")
+                    except Exception as e:
+                        self.log_signal.emit(f"  ⚠️ 异常: {e}")
+                        break
+                    if not is_session_expired(result) or not self.handle_expired_session(cc):
+                        break
                 self.msleep(int(self.interval * 1000))
             if self.is_running:
                 self.finished_signal.emit()
@@ -645,6 +784,40 @@ class CookieUpdateWorker(InterruptibleThread):
         finally:
             cleanup_thread_session()
 
+
+class SelectedCoursesWorker(SessionRefreshMixin, InterruptibleThread):
+    """在后台读取当前账号的已选课程，避免网络请求阻塞主界面。"""
+
+    log_signal = pyqtSignal(str)
+    result_signal = pyqtSignal(object)
+    error_signal = pyqtSignal(str)
+
+    def __init__(self, cookies, user_name="", parent=None):
+        super().__init__(parent)
+        self.cookies = cookies
+        self.user_name = user_name
+
+    def run(self):
+        try:
+            response = query_selected_courses(self.cookies)
+            # 只读查询没必要麻烦用户去手动更新 Cookie：过期就自动重登一次再查。
+            # 刷新失败时保持原响应，交给下面的解析抛"登录状态可能已失效"。
+            if is_session_expired(response) and self.refresh_session():
+                response = query_selected_courses(self.cookies)
+            if not self.is_running:
+                return
+            courses, _payload = parse_selected_courses_response(response)
+            if self.is_running:
+                self.result_signal.emit(courses)
+        except ValueError as exc:
+            if self.is_running:
+                self.error_signal.emit(str(exc))
+        except Exception as exc:
+            if self.is_running:
+                self.error_signal.emit(f"查询时发生异常：{exc}")
+        finally:
+            cleanup_thread_session()
+
 class StyledInputDialog(QDialog):
     def __init__(self, parent, title, prompt, is_multiline=False):
         super().__init__(parent)
@@ -679,6 +852,159 @@ class StyledInputDialog(QDialog):
         self.setStyleSheet(workspace_style(self.dark_mode))
     def get_value(self):
         return self.input_field.toPlainText() if isinstance(self.input_field, QTextEdit) else self.input_field.text()
+
+
+class SelectedCoursesDialog(QDialog):
+    """以通用表格展示 initSelCourses 返回的已选课程数据。"""
+
+    # 字段名以 initSelCourses 的 enrollCourses 为准（teachName / catetory 是校方
+    # 自己的拼写）；别名用于兼容其它接口的同类字段。
+    _PREFERRED_FIELDS = (
+        ("课程代码", ("courseCode", "kcbh", "crCode", "courseNo")),
+        ("课程名称", ("courseName", "kcmc", "crName", "courseNm")),
+        ("学分", ("credit", "xf")),
+        ("课程类别", ("catetory", "courseAttr", "courseType", "kcsx")),
+        ("班序", ("classNo", "bjh", "classNum")),
+        ("教学班", ("className", "teachingClass", "bjmc")),
+        ("教师", ("teachName", "teacherName", "techName", "teacher", "jsxm")),
+        ("课程编号", ("cttId", "courseId")),
+    )
+
+    # 上课时间地点在这份接口里被拆成了 classTime1..4 / classRoom1..4 / useWeek1..4，
+    # 需要拼回一格展示，不能当普通字段取。
+    _SCHEDULE_KEYS = ("classTime", "classRoom", "useWeek")
+    _SCHEDULE_COLUMN = "__schedule__"
+
+    def __init__(self, parent, user_name, courses):
+        super().__init__(parent)
+        self.setWindowTitle("已选课程")
+        self.setMinimumSize(720, 440)
+        self.resize(
+            max(720, min(1080, int(parent.width() * 0.86))),
+            max(440, min(680, int(parent.height() * 0.76))),
+        )
+        self.dark_mode = getattr(parent, "dark_mode", False)
+        self.courses = list(courses or [])
+
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(24, 22, 24, 22)
+        layout.setSpacing(14)
+
+        title = QLabel("已选课程")
+        title.setObjectName("Title")
+        layout.addWidget(title)
+        description = QLabel(
+            f"账号「{user_name}」当前已选 {len(self.courses)} 门课程。"
+            "查询仅读取教务系统数据，不会修改选课记录。"
+        )
+        description.setObjectName("Muted")
+        description.setWordWrap(True)
+        layout.addWidget(description)
+
+        if self.courses:
+            self.course_tree = QTreeWidget()
+            self.course_tree.setRootIsDecorated(False)
+            self.course_tree.setAlternatingRowColors(True)
+            self.course_tree.setUniformRowHeights(True)
+            self.course_tree.setSelectionBehavior(QAbstractItemView.SelectRows)
+            self.course_tree.setSelectionMode(QAbstractItemView.ExtendedSelection)
+            self.course_tree.setSortingEnabled(False)
+            columns = self._build_columns(self.courses)
+            self.course_tree.setColumnCount(len(columns))
+            self.course_tree.setHeaderLabels([label for label, _key in columns])
+            for course in self.courses:
+                values = self._row_values(course, columns)
+                self.course_tree.addTopLevelItem(QTreeWidgetItem(values))
+            header = self.course_tree.header()
+            for index in range(len(columns)):
+                header.setSectionResizeMode(index, QHeaderView.ResizeToContents)
+            header.setStretchLastSection(True)
+            layout.addWidget(self.course_tree, 1)
+        else:
+            empty = QLabel("当前未查询到已选课程。")
+            empty.setObjectName("Muted")
+            empty.setAlignment(Qt.AlignCenter)
+            layout.addWidget(empty, 1)
+
+        actions = QHBoxLayout()
+        actions.addStretch()
+        close_button = QPushButton("关闭")
+        close_button.setMinimumSize(92, 38)
+        close_button.clicked.connect(self.accept)
+        actions.addWidget(close_button)
+        layout.addLayout(actions)
+        self.setStyleSheet(workspace_style(self.dark_mode))
+
+    @classmethod
+    def _build_columns(cls, courses):
+        dict_rows = [row for row in courses if isinstance(row, dict)]
+        if dict_rows:
+            keys = []
+            for row in dict_rows:
+                for key in row:
+                    if key not in keys:
+                        keys.append(key)
+
+            columns = []
+            for label, field_aliases in cls._PREFERRED_FIELDS:
+                field = next((item for item in field_aliases if item in keys), None)
+                if field is not None:
+                    columns.append((label, field))
+            if any(str(key).startswith(cls._SCHEDULE_KEYS) for key in keys):
+                columns.append(("上课时间地点", cls._SCHEDULE_COLUMN))
+            if columns:
+                return columns
+            # 一个已知字段都没匹配上（教务改了字段名）→ 原样平铺，便于排查
+            return [(str(key), key) for key in keys] or [("课程数据", None)]
+
+        sequence_rows = [row for row in courses if isinstance(row, (list, tuple))]
+        if sequence_rows:
+            width = max(len(row) for row in sequence_rows)
+            return [(f"字段 {index + 1}", index) for index in range(width)]
+        return [("课程数据", None)]
+
+    @staticmethod
+    def _format_value(value):
+        if value is None:
+            return ""
+        if isinstance(value, (dict, list, tuple)):
+            return json.dumps(value, ensure_ascii=False, separators=(",", ":"))
+        return str(value)
+
+    @classmethod
+    def _format_schedule(cls, course):
+        """把 classTime1..4 / classRoom1..4 / useWeek1..4 拼成「周次 时间 地点」多行文本。
+
+        这些字段在接口里按"第几个上课时段"分成 4 组，空槽位可能是 None 或空串。
+        """
+        lines = []
+        for index in range(1, 5):
+            time_slot = str(course.get(f"classTime{index}") or "").strip()
+            room = str(course.get(f"classRoom{index}") or "").strip()
+            weeks = str(course.get(f"useWeek{index}") or "").strip()
+            parts = [part for part in (weeks, time_slot, room) if part]
+            if parts:
+                lines.append(" ".join(parts))
+        return "\n".join(lines)
+
+    @classmethod
+    def _column_value(cls, course, key):
+        """取一列的原始值；key 为 None 表示整行数据，为哨兵值时表示拼合列。"""
+        if key is None:
+            return course
+        if key == cls._SCHEDULE_COLUMN:
+            return cls._format_schedule(course)
+        return course.get(key, "")
+
+    @classmethod
+    def _row_values(cls, course, columns):
+        if isinstance(course, dict):
+            return [cls._format_value(cls._column_value(course, key))
+                    for _label, key in columns]
+        if isinstance(course, (list, tuple)):
+            return [cls._format_value(course[key]) if isinstance(key, int) and key < len(course)
+                    else "" for _label, key in columns]
+        return [cls._format_value(course)]
 
 
 class CaptchaImageWorker(QThread):
@@ -1262,6 +1588,7 @@ class ProductionGlassmorphismUI(QMainWindow):
         self._stopping = False
         self._closing = False
         self.cookie_worker = None
+        self.selected_courses_worker = None
         self.query_panel = None
         self._close_timer = QTimer(self)
         self._close_timer.setInterval(100)
@@ -1437,6 +1764,10 @@ class ProductionGlassmorphismUI(QMainWindow):
         self.cookie_button = QPushButton("更新 Cookie")
         self.cookie_button.clicked.connect(self.update_cookie_dialog)
         layout.addWidget(self.cookie_button)
+        self.selected_courses_button = QPushButton("查询已选课程")
+        self.selected_courses_button.setToolTip("查询当前账号在教务系统中的已选课程")
+        self.selected_courses_button.clicked.connect(self.open_selected_courses)
+        layout.addWidget(self.selected_courses_button)
         query_button = QPushButton("查询开课数据")
         query_button.clicked.connect(self.open_course_query)
         layout.addWidget(query_button)
@@ -1522,6 +1853,55 @@ class ProductionGlassmorphismUI(QMainWindow):
             return "", ""
         return user, load_cookies_dict().get(user, "")
 
+    def open_selected_courses(self):
+        """使用当前账号的 Cookie 后台查询并展示已选课程。"""
+        if self.is_running or self._stopping or self._closing:
+            return
+        if self.selected_courses_worker is not None:
+            return
+        user = self.user_combo.currentText()
+        if not user:
+            QMessageBox.warning(self, "未选择账号", "请先在工作台选择一个账号。")
+            return
+        cookies = load_cookies_dict().get(user, "").strip()
+        if not cookies:
+            QMessageBox.warning(self, "未找到 Cookie", "请先更新该账号的 Cookie 后再查询。")
+            return
+
+        worker = SelectedCoursesWorker(cookies, user_name=user, parent=self)
+        self.selected_courses_worker = worker
+        worker.log_signal.connect(self.log_display.append)
+        worker.result_signal.connect(
+            lambda courses, user_name=user: self._show_selected_courses(user_name, courses))
+        worker.error_signal.connect(self._show_selected_courses_error)
+        worker.finished.connect(self._selected_courses_query_finished)
+        self.log_display.append(f"正在查询 [{user}] 的已选课程…")
+        self._update_run_state()
+        worker.start()
+
+    def _show_selected_courses(self, user_name, courses):
+        if self._closing:
+            return
+        self.log_display.append(f"✓ [{user_name}] 已选课程查询完成：{len(courses)} 门")
+        dialog = SelectedCoursesDialog(self, user_name, courses)
+        dialog.exec_()
+        dialog.deleteLater()
+
+    def _show_selected_courses_error(self, message):
+        if self._closing:
+            return
+        self.log_display.append(f"查询已选课程失败：{message}")
+        QMessageBox.warning(self, "查询已选课程失败", message)
+
+    def _selected_courses_query_finished(self):
+        worker = self.selected_courses_worker
+        self.selected_courses_worker = None
+        if worker is not None:
+            worker.deleteLater()
+        self._update_run_state()
+        if self._closing:
+            QTimer.singleShot(0, self.close)
+
     def add_course_from_query(self, course_id):
         user = self.user_combo.currentText()
         if not user:
@@ -1553,15 +1933,20 @@ class ProductionGlassmorphismUI(QMainWindow):
 
     def _update_run_state(self):
         stopping = self._stopping or self._closing
+        selected_courses_busy = self.selected_courses_worker is not None
         self.start_stop_button.setProperty("running", self.is_running)
         self.start_stop_button.setText("正在停止…" if stopping else
                                        "停止所有任务" if self.is_running else "开始选课")
         self.start_stop_button.setEnabled(not stopping and bool(self.user_combo.currentText()))
-        self.user_combo.setEnabled(not self.is_running and not stopping)
-        account_editable = not self.is_running and not stopping and self.cookie_worker is None
+        self.user_combo.setEnabled(not self.is_running and not stopping and not selected_courses_busy)
+        account_editable = (not self.is_running and not stopping and self.cookie_worker is None
+                            and not selected_courses_busy)
         self.add_account_button.setEnabled(account_editable)
         self.manage_accounts_action.setEnabled(account_editable)
         self.cookie_button.setEnabled(account_editable)
+        self.selected_courses_button.setEnabled(
+            not self.is_running and not stopping and not selected_courses_busy
+            and bool(self.user_combo.currentText()))
         self.course_list.setEnabled(not self.is_running and not stopping)
         self.delete_course_list.setEnabled(not self.is_running and not stopping)
         for button in self.task_buttons:
@@ -1843,7 +2228,7 @@ class ProductionGlassmorphismUI(QMainWindow):
             self.stop_selection()
             return
 
-        self.pre_work_thread = PreWorkThread(cookies, d_courses)
+        self.pre_work_thread = PreWorkThread(cookies, d_courses, user_name=u)
         self.pre_work_thread.log_signal.connect(self.log_display.append)
         self.pre_work_thread.finished.connect(lambda: self.launch_concurrent_workers(u, cookies))
         self._queue_worker(self.pre_work_thread)
@@ -1856,9 +2241,14 @@ class ProductionGlassmorphismUI(QMainWindow):
             self.stop_selection()
             return
         self.log_display.append(f"🚀 启动并发引擎: {len(courses)} 个线程并行处理...")
+        # cttId → 课程名称，只为让日志能看出每行在抢哪门课
+        name_map = self._load_pickup_course_map()
         self.workers = []
         for index, cid in enumerate(courses):
-            worker = SingleCourseWorker(cookies, cid, u, self.request_interval, self.push_token)
+            worker = SingleCourseWorker(
+                cookies, cid, u, self.request_interval, self.push_token,
+                course_name=(name_map.get(str(cid)) or {}).get("kcmc", ""),
+            )
             worker.log_signal.connect(self.log_display.append)
             worker.success_signal.connect(self.highlight_successful_courses)
             worker.finished_signal.connect(self.on_worker_finished)
@@ -1962,17 +2352,21 @@ class ProductionGlassmorphismUI(QMainWindow):
     
     def closeEvent(self, event):
         cookie_busy = self.cookie_worker is not None and self.cookie_worker.isRunning()
+        selected_courses_busy = (self.selected_courses_worker is not None
+                                 and self.selected_courses_worker.isRunning())
         query_busy = (self.query_panel is not None and self.query_panel.fetch_thread is not None
                       and self.query_panel.fetch_thread.isRunning())
         captcha_dialogs = self.findChildren(CaptchaDialog)
         captcha_busy = any(dialog.image_worker is not None for dialog in captcha_dialogs)
-        if self._managed_workers or cookie_busy or query_busy or captcha_busy:
+        if self._managed_workers or cookie_busy or selected_courses_busy or query_busy or captcha_busy:
             event.ignore()
             self._closing = True
             self.schedule_timer.stop()
             self._close_timer.start()
             if self.cookie_worker is not None:
                 self.cookie_worker.stop()
+            if self.selected_courses_worker is not None:
+                self.selected_courses_worker.stop()
             if query_busy:
                 self.query_panel.fetch_thread.stop()
             for dialog in captcha_dialogs:
@@ -2081,6 +2475,8 @@ class ProductionGlassmorphismUI(QMainWindow):
                 u,
                 self.request_interval,
                 self.push_token,
+                course_name=group["kcmc"],
+                ctt_info={ctt_id: ctt_map.get(ctt_id, {}) for ctt_id in group["cttIds"]},
             )
             worker.log_signal.connect(self.log_display.append)
             worker.success_signal.connect(self.highlight_successful_courses)

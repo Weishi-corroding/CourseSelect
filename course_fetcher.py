@@ -13,6 +13,9 @@ API:
   python course_fetcher.py --term 88               # 指定学期 ID (默认 88)
   python course_fetcher.py --limit 10              # 仅抓取前 N 门课 (测试用)
   python course_fetcher.py --output courses_full.json
+
+注意：--limit / --list-only 只抓到子集，结果会合并进已有输出文件，
+不会删除本次未抓到的课程；不带这两个参数时是完整快照，会覆盖旧文件。
 """
 
 import sys
@@ -28,6 +31,8 @@ from bs4 import BeautifulSoup
 from requests.adapters import HTTPAdapter
 from urllib3.util.retry import Retry
 from data_paths import data_path, ensure_data_file
+
+from atomic_json import atomic_write_json, load_json_or_none
 
 # 复用 core 模块的路径 / 文件常量
 FILE_NAMES = {
@@ -78,10 +83,68 @@ def load_cookies_dict():
 
 
 def save_json(data, filepath):
-    os.makedirs(os.path.dirname(filepath) or ".", exist_ok=True)
-    with open(filepath, "w", encoding="utf-8") as f:
-        json.dump(data, f, ensure_ascii=False, indent=2)
-    log(f"✅ 数据已保存到: {filepath} ({len(data)} 条课程记录)")
+    """原子写入 filepath（实现见 atomic_json），成功后记录条数日志。"""
+    atomic_write_json(data, filepath)
+    count = len(data.get("courses", [])) if isinstance(data, dict) else len(data)
+    log(f"✅ 数据已保存到: {filepath} ({count} 条课程记录)")
+
+
+def _course_key(course):
+    """合并时的去重键：优先课程编号 kcbh，退回 id。"""
+    return course.get("kcbh") or course.get("id") or None
+
+
+def load_existing_courses(filepath):
+    """读取已有输出文件里的 courses 列表。
+
+    文件不存在、损坏或结构不符时返回 None，调用方据此退回纯覆盖写。
+    """
+    data = load_json_or_none(filepath)
+    if data is None:
+        return None
+    courses = data.get("courses") if isinstance(data, dict) else data
+    return courses if isinstance(courses, list) else None
+
+
+def merge_courses(existing, new_courses, *, keep_existing_details=False):
+    """把新抓到的课程按 kcbh 合并进已有列表，本次未抓到的课程原样保留。
+
+    keep_existing_details=True 时，若已有条目带 timetable 而新条目没有
+    （--list-only 只有列表数据），保留已有条目，避免课表被列表数据冲掉。
+    """
+    merged = list(existing)
+    index = {}
+    for i, course in enumerate(merged):
+        key = _course_key(course)
+        if key is not None:
+            index[key] = i
+
+    for course in new_courses:
+        key = _course_key(course)
+        i = index.get(key) if key is not None else None
+        if i is None:
+            if key is not None:
+                index[key] = len(merged)
+            merged.append(course)
+        elif keep_existing_details and merged[i].get("timetable") and not course.get("timetable"):
+            continue
+        else:
+            merged[i] = course
+
+    return merged
+
+
+def merge_with_existing_file(filepath, courses, *, keep_existing_details=False):
+    """目标文件已有数据时把 courses 合并进去，返回 (课程列表, 是否发生了合并)。
+
+    用于局部抓取（--list-only / --limit）：这些模式只抓到一部分课程，
+    直接覆盖会把其余课程从数据文件里删掉。
+    """
+    existing = load_existing_courses(filepath)
+    if not existing:
+        return courses, False
+    return merge_courses(
+        existing, courses, keep_existing_details=keep_existing_details), True
 
 
 _thread_local = threading.local()
@@ -360,9 +423,11 @@ def main():
     parser = argparse.ArgumentParser(description="抓取教务系统开课数据")
     parser.add_argument("--user", default="", help="指定用户名（从 cookies.json 中选取）")
     parser.add_argument("--term", type=int, default=88, help="学期 ID (默认 88)")
-    parser.add_argument("--limit", type=int, default=0, help="限制抓取前 N 门课 (0=不限制)")
+    parser.add_argument("--limit", type=int, default=0,
+                        help="限制抓取前 N 门课 (0=不限制)；只抓子集时结果合并进已有文件，不删其余课程")
     parser.add_argument("--output", default=data_path("courses_full.json"), help="输出 JSON 文件路径")
-    parser.add_argument("--list-only", action="store_true", help="仅获取课程列表，不获取详细开课信息")
+    parser.add_argument("--list-only", action="store_true",
+                        help="仅获取课程列表，不获取详细开课信息 (结果合并进已有文件，已有课表不会被覆盖)")
     args = parser.parse_args()
 
     # 1. 获取 cookie
@@ -405,15 +470,22 @@ def main():
         })
 
     if args.list_only:
+        # 列表数据不含 timetable，必须合并——否则会把已抓到的课表冲掉
+        courses, merged = merge_with_existing_file(
+            args.output, normalized_courses, keep_existing_details=True)
         output = {
             "meta": {
                 "term_id": args.term,
                 "user": current_user,
                 "fetch_time": time.strftime("%Y-%m-%d %H:%M:%S"),
-                "total_courses": len(normalized_courses),
+                "total_courses": len(courses),
             },
-            "courses": normalized_courses,
+            "courses": courses,
         }
+        if merged:
+            output["meta"]["merged_with_existing"] = True
+            output["meta"]["refreshed_count"] = len(normalized_courses)
+            log(f"🔀 已合并进 {args.output}（原有课程与课表保留）")
         save_json(output, args.output)
         log("✅ 列表获取完成 (未获取详细开课信息)")
         return
@@ -441,16 +513,27 @@ def main():
             time.sleep(0.3)
 
     # 4. 汇总输出
+    # --limit 只抓到前 N 门，是"刷新"而非"全量快照"，合并进已有文件；
+    # 无 --limit 时列表来自服务器、覆盖写才能清掉已下架课程，保持原语义。
+    if args.limit > 0:
+        courses, merged = merge_with_existing_file(args.output, results)
+    else:
+        courses, merged = results, False
+
     output = {
         "meta": {
             "term_id": args.term,
             "user": current_user,
             "fetch_time": time.strftime("%Y-%m-%d %H:%M:%S"),
-            "total_courses": len(normalized_courses),
+            "total_courses": len(courses),
             "fetched_detail_count": len(results),
         },
-        "courses": results,
+        "courses": courses,
     }
+    if merged:
+        output["meta"]["merged_with_existing"] = True
+        output["meta"]["refreshed_count"] = len(results)
+        log(f"🔀 --limit 子集已合并进 {args.output}（其余 {len(courses) - len(results)} 门保留原数据）")
 
     save_json(output, args.output)
     log(f"\n{'='*50}")
