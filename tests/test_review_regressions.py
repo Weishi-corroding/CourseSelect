@@ -7,10 +7,11 @@ if os.path.isdir("C:/Windows/Fonts"):
 from contextlib import ExitStack
 from unittest.mock import patch, MagicMock
 
-import course_fetcher as fetcher
-import course_service as service
-import course_query_window as query
-from course_query_window import FetchCoursesThread
+from courseselect.api.client import course_catalog as fetcher
+from courseselect.api.client import course_selection as service
+from courseselect import course_query_window as query
+from courseselect.course_query_window import FetchCoursesThread
+from courseselect.repositories import runtime_data as repository
 
 
 class CatalogTermTests(unittest.TestCase):
@@ -57,7 +58,7 @@ class CatalogTermTests(unittest.TestCase):
                 self.assertEqual([row["kcbh"] for row in output["courses"]], ["new"])
 
     def test_gui_partial_refresh_checks_term(self):
-        import course_query_window as query
+        from courseselect import course_query_window as query
         for term, expected in [(88, ["shared", "new"]), (89, ["new"])]:
             with self.subTest(term=term), ExitStack() as stack:
                 stack.enter_context(patch.object(query, "fetch_course_list", return_value=[{"kcbh": "new"}]))
@@ -145,16 +146,17 @@ class SelectedCourseCacheTests(unittest.TestCase):
             stored.clear()
             stored.update(data)
 
-        with patch.object(service, "load_selected_courses", side_effect=lambda: stored.copy()), \
-             patch.object(service, "_write_json", side_effect=write):
-            service.save_selected_courses_for_user("甲", [{"courseCode": "A"}])
-            service.save_selected_courses_for_user("乙", [])
-            self.assertEqual(service.selected_courses_for_user("甲"), [{"courseCode": "A"}])
-            self.assertEqual(service.selected_courses_for_user("乙"), [])
-            self.assertIsNone(service.selected_courses_for_user("未查询"))
+        with patch.object(repository, "load_selected_courses", side_effect=lambda: stored.copy()), \
+             patch.object(repository, "save_runtime_json",
+                          side_effect=lambda _filename, data: write(data, None)):
+            repository.save_selected_courses_for_user("甲", [{"courseCode": "A"}])
+            repository.save_selected_courses_for_user("乙", [])
+            self.assertEqual(repository.selected_courses_for_user("甲"), [{"courseCode": "A"}])
+            self.assertEqual(repository.selected_courses_for_user("乙"), [])
+            self.assertIsNone(repository.selected_courses_for_user("未查询"))
 
     def test_successful_worker_query_saves_before_emitting_result(self):
-        import main_window as ui
+        from courseselect import main_window as ui
         courses = [{"courseCode": "A", "classTime1": "周一.1.2节"}]
         events = []
         worker = ui.SelectedCoursesWorker("cookie", user_name="甲")
@@ -167,7 +169,7 @@ class SelectedCourseCacheTests(unittest.TestCase):
         self.assertEqual(events, [("save", "甲", courses), ("result", courses)])
 
     def test_selected_course_redirect_refreshes_and_retries(self):
-        import main_window as ui
+        from courseselect import main_window as ui
         events = []
         worker = ui.SelectedCoursesWorker("stale", user_name="甲")
         worker.result_signal.connect(lambda rows: events.append(rows))
@@ -229,7 +231,7 @@ class ResponsiveInterfaceTests(unittest.TestCase):
         cls.app = QApplication.instance() or QApplication([])
 
     def setUp(self):
-        import main_window as ui
+        from courseselect import main_window as ui
         self.stack = ExitStack()
         self.addCleanup(self.stack.close)
         self.stack.enter_context(patch.object(ui.ProductionGlassmorphismUI, 'load_settings'))
@@ -286,7 +288,8 @@ class ResponsiveInterfaceTests(unittest.TestCase):
                     self.assertTrue(area.viewport().rect().contains(point))
 
     def test_dialog_inherits_zoom_and_fits_available_screen(self):
-        import main_window as ui
+        from courseselect import main_window as ui
+        from PyQt5.QtCore import QEvent
         from PyQt5.QtWidgets import QScrollArea
         self.controller.set_scale(1.5)
         dialog = ui.StyledInputDialog(self.window, 'Test', 'Input')
@@ -298,3 +301,74 @@ class ResponsiveInterfaceTests(unittest.TestCase):
         self.assertLessEqual(dialog.width(), available.width())
         dialog.close()
         dialog.deleteLater()
+        self.app.sendPostedEvents(None, QEvent.DeferredDelete)
+
+    def test_fetch_confirmation_keeps_native_layout_and_readable_size(self):
+        from PyQt5.QtCore import QEvent
+        from PyQt5.QtWidgets import QScrollArea
+
+        self.controller.set_scale(1.0)
+        dialog, checkbox = self.window.query_panel._build_fetch_confirmation(
+            "即将从教务系统重新抓取全部课程的详细开课信息。")
+        self.controller.eventFilter(dialog, QEvent(QEvent.Show))
+        self.assertFalse(dialog.property("responsiveDialog"))
+        self.assertFalse(dialog.findChildren(QScrollArea))
+        self.assertGreaterEqual(dialog.minimumWidth(), 460)
+        self.assertGreaterEqual(dialog.minimumHeight(), 210)
+        self.assertIs(checkbox.parent(), dialog)
+        available = dialog.screen().availableGeometry()
+        self.assertLessEqual(dialog.minimumWidth(), round(available.width() * 0.9))
+        self.assertLessEqual(dialog.minimumHeight(), round(available.height() * 0.9))
+        dialog.deleteLater()
+        self.app.sendPostedEvents(None, QEvent.DeferredDelete)
+
+    def test_config_directory_import_refreshes_settings_accounts_and_catalog(self):
+        from pathlib import Path
+        from courseselect import main_window as ui
+        from courseselect.repositories import ImportResult, RUNTIME_FILENAMES
+
+        result = ImportResult(Path("mock/data"), tuple(RUNTIME_FILENAMES), ())
+        with patch.object(ui.QFileDialog, "getExistingDirectory", return_value="mock"), \
+             patch.object(ui, "import_data_directory", return_value=result), \
+             patch.object(ui.QMessageBox, "information"), \
+             patch.object(self.window, "load_settings") as load_settings, \
+             patch.object(self.window, "apply_glassmorphism_style") as apply_style, \
+             patch.object(self.window, "load_initial_data") as load_data, \
+             patch.object(self.window.query_panel, "reload_default_data") as reload_catalog:
+            self.window.import_config_directory()
+
+        load_settings.assert_called_once_with()
+        apply_style.assert_called_once_with()
+        load_data.assert_called_once_with()
+        reload_catalog.assert_called_once_with()
+
+    def test_custom_dialogs_remain_usable_and_fit_the_screen(self):
+        from courseselect import course_query_window as course_query
+        from courseselect import main_window as ui
+        from PyQt5.QtCore import QEvent
+        from PyQt5.QtWidgets import QScrollArea
+
+        with patch.object(ui.CaptchaDialog, "_fetch_captcha_image"):
+            dialogs = [
+                ui.StyledInputDialog(self.window, "输入", "请输入内容"),
+                ui.CaptchaDialog(self.window, "cookie"),
+                ui.SelectAccountsDialog(self.window, []),
+                ui.AccountEditorDialog(self.window),
+                ui.ManageAccountsDialog(self.window, []),
+                ui.SelectCoursesDialog(self.window, {}),
+                ui.SelectedCoursesDialog(self.window, "测试", []),
+                course_query.FetchProgressDialog(self.window.query_panel, MagicMock()),
+            ]
+        for dialog in dialogs:
+            with self.subTest(dialog=type(dialog).__name__):
+                dialog.show()
+                self.app.processEvents()
+                available = dialog.screen().availableGeometry()
+                self.assertGreaterEqual(dialog.width(), 300)
+                self.assertGreaterEqual(dialog.height(), 180)
+                self.assertLessEqual(dialog.width(), round(available.width() * 0.9))
+                self.assertLessEqual(dialog.height(), round(available.height() * 0.9))
+                self.assertTrue(dialog.findChildren(QScrollArea))
+                dialog.close()
+                dialog.deleteLater()
+                self.app.sendPostedEvents(None, QEvent.DeferredDelete)

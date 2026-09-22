@@ -11,6 +11,12 @@ import os
 import tempfile
 
 
+def read_json(filepath):
+    """Read JSON from ``filepath`` and propagate actionable parse/I/O errors."""
+    with open(filepath, "r", encoding="utf-8") as f:
+        return json.load(f)
+
+
 def atomic_write_json(data, filepath, indent=2):
     """原子地把 data 写成 filepath 处的 JSON 文件。失败时抛异常且不动原文件。"""
     directory = os.path.dirname(filepath) or "."
@@ -35,7 +41,6 @@ def load_json_or_none(filepath):
     if not os.path.exists(filepath):
         return None
     try:
-        with open(filepath, "r", encoding="utf-8") as f:
-            return json.load(f)
+        return read_json(filepath)
     except (OSError, ValueError):
         return None

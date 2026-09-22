@@ -27,6 +27,7 @@ __pycache__/
 dist/
 build/
 *.spec
+!packaging/CourseSelect.spec
 
 # Browser drivers
 msedgedriver.exe
@@ -52,13 +53,13 @@ CourseSelect.ifp
 CLAUDE.md
 dhu/
 tools/
-tests/*
-test.py
-test_*.py
-test_pickup_debug.py
-test_captcha.py
-test_captcha_record.py
-!tests/test_review_regressions.py
+scripts/debug/
+tests/live_*.py
+/test.py
+/test_*.py
+/test_pickup_debug.py
+/test_captcha.py
+/test_captcha_record.py
 msedgedriver.exe.old
 
 # OS

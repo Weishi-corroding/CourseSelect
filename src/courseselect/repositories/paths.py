@@ -8,7 +8,19 @@ import sys
 from pathlib import Path
 
 
-APP_ROOT = Path(sys.executable).resolve().parent if getattr(sys, "frozen", False) else Path(__file__).resolve().parent
+def _source_root() -> Path:
+    """Return the checkout root when running from the ``src`` layout."""
+    for candidate in Path(__file__).resolve().parents:
+        if (candidate / "pyproject.toml").is_file():
+            return candidate
+    return Path.cwd()
+
+
+APP_ROOT = (
+    Path(sys.executable).resolve().parent
+    if getattr(sys, "frozen", False)
+    else _source_root()
+)
 DATA_DIR = APP_ROOT / "data"
 
 DATA_FILENAMES = (
@@ -46,3 +58,11 @@ def ensure_data_file(filename: str) -> str:
 def ensure_data_dir() -> str:
     os.makedirs(DATA_DIR, exist_ok=True)
     return str(DATA_DIR)
+
+
+def resource_path(*parts: str) -> Path:
+    """Resolve a bundled resource or a resource in the source checkout."""
+    if getattr(sys, "frozen", False) and hasattr(sys, "_MEIPASS"):
+        return Path(sys._MEIPASS).joinpath(*parts)
+    package_root = Path(__file__).resolve().parents[1]
+    return package_root.joinpath(*parts)

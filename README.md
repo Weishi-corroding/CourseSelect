@@ -36,18 +36,18 @@
 git clone https://github.com/Weishi-corroding/CourseSelect.git
 cd CourseSelect
 python -m pip install -r requirements.txt
-python main.py
+python -m courseselect
 ```
 
 课程数据也可以单独抓取：
 
 ```bash
-python course_fetcher.py
+python -m courseselect.course_fetcher
 ```
 
 ## 课程查询
 
-课程查询页会读取 `data/courses_full.json`。可直接在界面内点击获取课程，或运行 `course_fetcher.py` 生成数据文件。
+课程查询页会读取 `data/courses_full.json`。可直接在界面内点击获取课程，或运行 `python -m courseselect.course_fetcher` 生成数据文件。
 
 支持松江与延安路校区筛选。地点识别覆盖松江、大学生体育中心、刘翔体育场、学院楼、图文信息大楼、化工楼、复材大楼、综合实验楼、工程训练中心，以及延安路、1—4 教、逸夫楼、中南楼、中北楼、旭日楼、管理楼和 IECB 等地点。
 
@@ -66,17 +66,31 @@ python course_fetcher.py
 
 首次启动新版应用时，根目录中的旧版 JSON 文件会自动复制到 `data/`；之后所有读写均使用 `data/`。
 
-## 核心文件
+## 项目结构
 
-| 文件 | 作用 |
+| 路径 | 作用 |
 | --- | --- |
-| `main.py` | 应用入口与异常日志初始化 |
-| `main_window.py` | 主窗口、账号、课程计划和选课任务界面 |
-| `course_query_window.py` | 课程查询界面、筛选与数据获取流程 |
-| `course_fetcher.py` | 课程和课表数据抓取脚本 |
-| `course_service.py` | 登录、选课、退课和本地数据服务 |
-| `course_table_model.py` | 高性能课程表格模型 |
-| `ui_components.py` | 可中断线程、日志视图与共享界面组件 |
+| `src/courseselect/api/client/` | 教务系统、验证码及通知 HTTP 客户端 |
+| `src/courseselect/config/` | 应用设置模型、默认值与保存逻辑 |
+| `src/courseselect/repositories/` | 运行数据路径、原子 JSON 读写与目录导入 |
+| `src/courseselect/*.py` | 应用入口、业务编排与界面代码 |
+| `scripts/` | 教学计划下载、构建等维护脚本 |
+| `tests/` | 离线单元测试与回归测试 |
+| `src/courseselect/assets/` | 随应用安装和打包的静态资源 |
+| `packaging/` | PyInstaller 打包配置 |
+| `data/` | 本地运行数据与版本化教学计划快照 |
+| `pyproject.toml` | 项目元数据、依赖和命令行入口 |
+
+安装后也可以直接运行 `courseselect`，或用
+`courseselect-fetch-courses` 抓取课程数据。Windows 打包命令为：
+
+```powershell
+.\scripts\build.ps1
+```
+
+“文件 → 导入配置目录”既可以选择 `data/` 本身，也可以选择包含 `data/`
+的项目目录。导入会先验证全部源文件，再写入账号、Cookie、待选/待退、
+已选课程缓存、完整课程数据和界面设置；导入完成后会刷新设置与课程查询。
 
 ## 开发验证
 

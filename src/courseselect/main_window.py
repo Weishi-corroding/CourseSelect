@@ -25,21 +25,34 @@ from PyQt5.QtCore import (Qt, QThread, pyqtSignal, QMutex, QMutexLocker, QTimer,
                           QTime, QEvent, QRectF, QSize, QPropertyAnimation,
                           QEasingCurve, pyqtProperty)
 
-# 导入课程服务
-from course_service import (
-    load_accounts, save_accounts, load_courses, save_courses,
-    load_cookies_dict, save_cookies_dict, load_delete_courses, save_delete_courses,
+# 教务系统 API 客户端
+from .api.client import (
+    fetch_captcha_image,
     get_cookies, sccourse, cancelSC, send_push_notification,
     query_course_info, access_judge, cleanup_thread_session, is_already_selected,
     query_selected_courses, parse_selected_courses_response,
     is_session_expired, refresh_cookies_for_user,
+)
+from .config import AppSettings, load_app_settings, save_app_settings
+from .repositories import (
+    data_path,
+    ensure_data_file,
+    import_config_directory as import_data_directory,
+    load_accounts,
+    load_cookies_dict,
+    load_courses,
+    load_delete_courses,
+    read_json,
+    save_accounts,
+    save_cookies_dict,
+    save_courses,
+    save_delete_courses,
     save_selected_courses_for_user,
 )
-from data_paths import data_path, ensure_data_dir, ensure_data_file
 
 file_lock = QMutex()
-from ui_components import (BufferedLogView, InterruptibleThread, workspace_style,
-                           scrollable_content, fit_window, install_interface_scale)
+from .ui_components import (BufferedLogView, InterruptibleThread, workspace_style,
+                            scrollable_content, fit_window, install_interface_scale)
 
 
 class SessionRefreshMixin:
@@ -231,7 +244,7 @@ class SingleCourseWorker(SessionRefreshMixin, InterruptibleThread):
         self.log_signal.emit(msg)
         self.success_signal.emit(self.course_id)
         if self.push_token:
-            from course_service import send_push_notification
+            from .api.client import send_push_notification
             send_push_notification(self.push_token, "🎉 抢课成功通知", f"恭喜！{self.user_display_name} 抢到：{self.course_id}")
         self.remove_course_from_json()
 
@@ -451,7 +464,7 @@ class PickUpWorker(SessionRefreshMixin, InterruptibleThread):
         self.success_signal.emit(ctt_id)
         
         if self.push_token:
-            from course_service import send_push_notification
+            from .api.client import send_push_notification
             send_push_notification(self.push_token, "捡漏成功通知", msg)
             
         if ctt_id in self.target_ctt_ids:
@@ -527,8 +540,7 @@ class UpgradeWorker(SessionRefreshMixin, InterruptibleThread):
         if path == data_path("courses_full.json"):
             path = ensure_data_file("courses_full.json")
         try:
-            with open(path, "r", encoding="utf-8") as f:
-                self._course_data = json.load(f)
+            self._course_data = read_json(path)
         except:
             self._course_data = {}
         return self._course_data
@@ -1524,19 +1536,7 @@ class CaptchaImageWorker(QThread):
 
     def run(self):
         try:
-            import requests
-            with requests.get(
-                "https://jwgl.dhu.edu.cn/dhu/captcha/code",
-                headers={
-                    "User-Agent": ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
-                                   "AppleWebKit/537.36 (KHTML, like Gecko) "
-                                   "Chrome/149.0.0.0 Safari/537.36 Edg/149.0.0.0"),
-                    "Referer": "https://jwgl.dhu.edu.cn/dhu/selectcourse/toSH",
-                },
-                cookies=self.cookies, timeout=15,
-            ) as response:
-                response.raise_for_status()
-                self.image_signal.emit(response.content)
+            self.image_signal.emit(fetch_captcha_image(self.cookies))
         except Exception as exc:
             self.error_signal.emit(f"加载失败，点击刷新重试: {exc}")
 
@@ -2120,27 +2120,15 @@ class ProductionGlassmorphismUI(QMainWindow):
         self.interface_scale.apply(self)
     
     def load_settings(self):
-        try:
-            settings_file = ensure_data_file("settings.json")
-            if os.path.exists(settings_file):
-                with open(settings_file, "r", encoding="utf-8") as f:
-                    data = json.load(f)
-                    self.push_token = data.get("push_token", "")
-                    self.dark_mode = data.get("dark_mode", True)
-        except: pass
+        settings = load_app_settings()
+        self.push_token = settings.push_token
+        self.dark_mode = settings.dark_mode
+
     def save_settings(self):
-        try:
-            data = {}
-            settings_file = ensure_data_file("settings.json")
-            if os.path.exists(settings_file):
-                with open(settings_file, "r", encoding="utf-8") as f:
-                    data = json.load(f)
-            data["push_token"] = self.push_token
-            data["dark_mode"] = self.dark_mode
-            ensure_data_dir()
-            with open(settings_file, "w", encoding="utf-8") as f:
-                json.dump(data, f, indent=4)
-        except: pass
+        save_app_settings(AppSettings(
+            push_token=self.push_token,
+            dark_mode=self.dark_mode,
+        ))
 
     def create_menu_bar(self):
         menubar = self.menuBar()
@@ -2225,7 +2213,7 @@ class ProductionGlassmorphismUI(QMainWindow):
         self.tabs = QTabWidget()
         self.tabs.addTab(self._create_courses_tab(), "课程计划")
         self.tabs.addTab(self._create_logs_tab(), "运行日志")
-        from course_query_window import CourseQueryUI
+        from .course_query_window import CourseQueryUI
         self.query_panel = CourseQueryUI(
             self,
             embedded=True,
@@ -2262,21 +2250,20 @@ class ProductionGlassmorphismUI(QMainWindow):
         self.user_combo.currentTextChanged.connect(self.on_user_changed)
         layout.addWidget(self.user_combo, 0, 1)
         self.add_account_button = QPushButton("+")
+        self.add_account_button.setObjectName("AddAccountButton")
         self.add_account_button.setToolTip("添加选课人")
         self.add_account_button.setAccessibleName("添加选课人")
-        self.add_account_button.setFixedSize(38, 38)
-        self.add_account_button.setFont(QFont("Segoe UI", 16, QFont.Bold))
+        self.add_account_button.setMinimumSize(42, 38)
+        self.add_account_button.setSizePolicy(QSizePolicy.Fixed, QSizePolicy.Fixed)
         self.add_account_button.clicked.connect(self.new_account_dialog)
         layout.addWidget(self.add_account_button, 0, 2)
-        self.user_info_label = QLabel("选择账号以查看课程计划")
-        self.user_info_label.setObjectName("Muted")
-        layout.addWidget(self.user_info_label, 0, 3)
         self.selected_courses_button = QPushButton("查询已选课程")
         self.selected_courses_button.setToolTip("查询当前账号在教务系统中的已选课程")
         self.selected_courses_button.clicked.connect(self.open_selected_courses)
-        layout.addWidget(self.selected_courses_button, 1, 1, 1, 3)
+        self.selected_courses_button.setMinimumHeight(38)
+        layout.addWidget(self.selected_courses_button, 0, 4)
         layout.setColumnStretch(1, 2)
-        layout.setColumnStretch(3, 1)
+        layout.setColumnStretch(3, 3)
         return frame
 
     def _create_courses_tab(self):
@@ -2481,11 +2468,7 @@ class ProductionGlassmorphismUI(QMainWindow):
     def on_user_changed(self, username):
         self.course_list.clear()
         self.delete_course_list.clear()
-        self.user_info_label.setText("选择账号以查看课程计划")
         try:
-            accs = load_accounts()
-            u = next((a for a in accs if a['name'] == username), None)
-            if u: self.user_info_label.setText(f"ID: {u['username']}")
             c_data = load_courses()
             self.course_list.clear()
             for c in c_data.get(username, []):
@@ -2506,22 +2489,34 @@ class ProductionGlassmorphismUI(QMainWindow):
 
     def import_config_directory(self):
         path = QFileDialog.getExistingDirectory(self, "选择配置目录")
-        if not path: return
-        self.log_display.append(f"导入目录: {path}")
+        if not path:
+            return
         try:
-            for fname in ['accounts.json', 'courses.json', 'cookies.json', 'delete_courses.json']:
-                fpath = os.path.join(path, fname)
-                if os.path.exists(fpath):
-                    with open(fpath, 'r', encoding='utf-8') as f:
-                        data = json.load(f)
-                    if fname == 'accounts.json': save_accounts(data.get('accounts', data))
-                    elif fname == 'courses.json': save_courses(data)
-                    elif fname == 'cookies.json': save_cookies_dict(data)
-                    elif fname == 'delete_courses.json': save_delete_courses(data)
-                    self.log_display.append(f"✓ 已导入: {fname}")
+            result = import_data_directory(path)
+            self.log_display.append(f"导入目录: {result.source_directory}")
+            for filename in result.imported:
+                self.log_display.append(f"✓ 已导入: {filename}")
+
+            if "settings.json" in result.imported:
+                self.load_settings()
+                self.theme_action.setText(
+                    "🌙 切换为浅色模式" if self.dark_mode else "🌙 切换为深色模式")
+                self.apply_glassmorphism_style()
             self.load_initial_data()
+            if self.query_panel is not None and "courses_full.json" in result.imported:
+                self.query_panel.reload_default_data()
+            elif self.query_panel is not None and "selected_courses.json" in result.imported:
+                self.query_panel.current_account_changed()
+            if result.missing:
+                self.log_display.append(f"未找到，已跳过: {', '.join(result.missing)}")
+            QMessageBox.information(
+                self,
+                "导入完成",
+                f"已从 {result.source_directory} 导入 {len(result.imported)} 个数据文件。",
+            )
         except Exception as e:
             self.log_display.append(f"导入出错: {e}")
+            QMessageBox.critical(self, "导入失败", str(e))
 
     def add_new_course(self):
         u = self.user_combo.currentText()
@@ -2656,7 +2651,7 @@ class ProductionGlassmorphismUI(QMainWindow):
             self.save_settings()
             if self.push_token:
                 self.log_display.append(f"📲 推送 Token 已保存: {self.push_token[:4]}****")
-                from course_service import send_push_notification
+                from .api.client import send_push_notification
                 send_push_notification(self.push_token, "抢课系统测试", "您的 Token 配置成功！")
             else:
                 self.log_display.append("📲 推送功能已关闭")
@@ -2890,8 +2885,7 @@ class ProductionGlassmorphismUI(QMainWindow):
         if not os.path.exists(self.PICKUP_DATA_FILE):
             return {}
         try:
-            with open(self.PICKUP_DATA_FILE, "r", encoding="utf-8") as f:
-                data = json.load(f)
+            data = read_json(self.PICKUP_DATA_FILE)
         except:
             return {}
         ctt_to_kcbh = {}   # cttId → {kcbh, kcmc}
@@ -2927,7 +2921,7 @@ class ProductionGlassmorphismUI(QMainWindow):
         if not ctt_map:
             QMessageBox.warning(self, "提示",
                 f"未找到 {self.PICKUP_DATA_FILE} 或文件为空。\n"
-                "请先运行 course_fetcher.py 生成开课数据文件。")
+                "请先运行 courseselect-fetch-courses 生成开课数据文件。")
             return
 
         # 按课程编号 (kcbh) 分组
@@ -2946,7 +2940,7 @@ class ProductionGlassmorphismUI(QMainWindow):
         if not kcbh_groups and not unknown_ctt:
             QMessageBox.warning(self, "提示",
                 f"在 {self.PICKUP_DATA_FILE} 中未找到任何待抢课程对应的开课数据。\n"
-                "请确认课程ID (cttId) 正确，或重新运行 course_fetcher.py。")
+                "请确认课程ID (cttId) 正确，或重新运行 courseselect-fetch-courses。")
             return
 
         # 弹出课程多选窗口（默认全选）
@@ -3000,7 +2994,7 @@ class ProductionGlassmorphismUI(QMainWindow):
         # ── 检查数据文件 ──
         if not os.path.exists(self.PICKUP_DATA_FILE):
             QMessageBox.warning(self, "提示",
-                f"未找到 {self.PICKUP_DATA_FILE}，请先运行 course_fetcher.py。")
+                f"未找到 {self.PICKUP_DATA_FILE}，请先运行 courseselect-fetch-courses。")
             return
 
         cookies = load_cookies_dict().get(u, "")

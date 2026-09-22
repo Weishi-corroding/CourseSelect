@@ -8,11 +8,11 @@ API:
   GET COURSE TIME TABLE INFO   →  获取某门课的具体开课信息 (班级、容量、教师、时间地点)
 
 用法:
-  python course_fetcher.py                         # 使用 cookies.json 中第一个有效用户的 cookie
-  python course_fetcher.py --user "张三"            # 指定用户
-  python course_fetcher.py --term 88               # 指定学期 ID (默认 88)
-  python course_fetcher.py --limit 10              # 仅抓取前 N 门课 (测试用)
-  python course_fetcher.py --output courses_full.json
+  python -m courseselect.course_fetcher                         # 使用 cookies.json 中第一个有效用户的 cookie
+  python -m courseselect.course_fetcher --user "张三"            # 指定用户
+  python -m courseselect.course_fetcher --term 88               # 指定学期 ID (默认 88)
+  python -m courseselect.course_fetcher --limit 10              # 仅抓取前 N 门课 (测试用)
+  python -m courseselect.course_fetcher --output courses_full.json
 
 注意：--limit / --list-only 只抓到子集，结果会合并进同学期的已有输出文件，
 不会删除本次未抓到的课程；旧文件学期不同或未知时，只保存本次结果。
@@ -20,8 +20,6 @@ API:
 """
 
 import sys
-import os
-import json
 import time
 import argparse
 import re
@@ -31,17 +29,14 @@ import requests
 from bs4 import BeautifulSoup
 from requests.adapters import HTTPAdapter
 from urllib3.util.retry import Retry
-from data_paths import data_path, ensure_data_file
+from ...repositories import (
+    APP_ROOT,
+    atomic_write_json,
+    data_path,
+    load_cookies_dict,
+    load_json_or_none,
+)
 
-from atomic_json import atomic_write_json, load_json_or_none
-
-# 复用 core 模块的路径 / 文件常量
-FILE_NAMES = {
-    "accounts": "accounts.json",
-    "courses": "courses.json",
-    "cookies": "cookies.json",
-}
-FILES = {key: data_path(filename) for key, filename in FILE_NAMES.items()}
 LOG_FILE = "CoureseSelectDebug.log"
 
 
@@ -60,31 +55,14 @@ def log(msg):
         safe = line.encode("ascii", errors="replace").decode("ascii")
         print(safe)
     try:
-        with open(LOG_FILE, "a", encoding="utf-8") as f:
+        with open(APP_ROOT / LOG_FILE, "a", encoding="utf-8") as f:
             f.write(line + "\n")
     except:
         pass
 
 
-# ── 文件 I/O（复用 core.py 风格）─────────────────────────────────
-def load_accounts():
-    try:
-        with open(ensure_data_file(FILE_NAMES["accounts"]), "r", encoding="utf-8") as f:
-            return json.load(f).get("accounts", [])
-    except:
-        return []
-
-
-def load_cookies_dict():
-    try:
-        with open(ensure_data_file(FILE_NAMES["cookies"]), "r", encoding="utf-8") as f:
-            return json.load(f)
-    except:
-        return {}
-
-
 def save_json(data, filepath):
-    """原子写入 filepath（实现见 atomic_json），成功后记录条数日志。"""
+    """原子写入 filepath（实现见 repositories.json_store），成功后记录条数日志。"""
     atomic_write_json(data, filepath)
     count = len(data.get("courses", [])) if isinstance(data, dict) else len(data)
     log(f"✅ 数据已保存到: {filepath} ({count} 条课程记录)")

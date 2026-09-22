@@ -9,16 +9,13 @@ from PyQt5.QtGui import QIcon
 from PyQt5.QtCore import Qt
 
 # 导入生产版本的 Glassmorphism UI
-from main_window import ProductionGlassmorphismUI
+from .repositories import APP_ROOT, resource_path
+from .main_window import ProductionGlassmorphismUI
 
 LOG_FILE = "CoureseSelectDebug.log"
 
 def get_log_path():
-    if getattr(sys, 'frozen', False):
-        base_path = os.path.dirname(sys.executable)
-    else:
-        base_path = os.path.dirname(os.path.abspath(__file__))
-    return os.path.join(base_path, LOG_FILE)
+    return str(APP_ROOT / LOG_FILE)
 
 class TimestampLogger(object):
     """为标准输出添加时间戳的包装类"""
@@ -76,11 +73,6 @@ print("程序启动，日志系统已初始化...")
 
 def main():
     """应用入口"""
-    def resource_path(relative_path: str) -> str:
-        if getattr(sys, 'frozen', False):
-            return os.path.join(sys._MEIPASS, relative_path)
-        return os.path.join(os.path.dirname(__file__), relative_path)
-
     QApplication.setAttribute(Qt.AA_EnableHighDpiScaling, True)
     QApplication.setAttribute(Qt.AA_UseHighDpiPixmaps, True)
     app = QApplication(sys.argv)
@@ -88,9 +80,9 @@ def main():
     
     # 尝试加载应用图标
     try:
-        icon_path = resource_path('logo.ico')
-        if os.path.exists(icon_path):
-            app_icon = QIcon(icon_path)
+        icon_path = resource_path("assets", "logo.ico")
+        if icon_path.exists():
+            app_icon = QIcon(str(icon_path))
             app.setWindowIcon(app_icon)
     except Exception:
         pass

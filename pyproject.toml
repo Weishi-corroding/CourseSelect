@@ -1,0 +1,35 @@
+[build-system]
+requires = ["setuptools>=69"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "courseselect"
+version = "1.3.0"
+description = "东华大学选课辅助桌面工具"
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = [
+    "PyQt5",
+    "beautifulsoup4",
+    "cryptography",
+    "requests",
+]
+
+[project.optional-dependencies]
+build = ["pyinstaller"]
+
+[project.gui-scripts]
+courseselect = "courseselect.main:main"
+
+[project.scripts]
+courseselect-fetch-courses = "courseselect.api.client.course_catalog:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+courseselect = ["assets/*.ico"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"

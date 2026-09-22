@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""课程服务：登录、选课和本地数据读写。"""
+"""DHU clients for login, course selection, dropping, and notifications."""
 
 import sys
 import os
@@ -16,9 +16,7 @@ import urllib.parse
 import requests
 import threading
 from requests.adapters import HTTPAdapter
-from data_paths import data_path, ensure_data_dir, ensure_data_file
-
-from atomic_json import atomic_write_json
+from ...repositories import APP_ROOT, load_accounts, load_cookies_dict, save_cookies_dict
 
 if sys.stdin is None:
     try:
@@ -26,14 +24,6 @@ if sys.stdin is None:
     except Exception:
         pass
 
-FILE_NAMES = {
-    "accounts": "accounts.json",
-    "courses": "courses.json",
-    "cookies": "cookies.json",
-    "delete_courses": "delete_courses.json",
-    "selected_courses": "selected_courses.json",
-}
-FILES = {key: data_path(filename) for key, filename in FILE_NAMES.items()}
 LOG_FILE = "CoureseSelectDebug.log"
 
 _thread_local = threading.local()
@@ -274,12 +264,7 @@ def parse_selected_courses_response(response):
 
 def _log_to_file(msg):
     try:
-        if getattr(sys, 'frozen', False):
-            base_path = os.path.dirname(sys.executable)
-        else:
-            base_path = os.path.dirname(os.path.abspath(__file__))
-        
-        log_path = os.path.join(base_path, LOG_FILE)
+        log_path = APP_ROOT / LOG_FILE
         timestamp = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime())
         
         with open(log_path, "a", encoding="utf-8") as f:
@@ -600,78 +585,6 @@ def sccourse(cookies, courseid, cap_code=""):
     if not result:
         return "CURL ERROR: empty response"
     return result
-
-def _write_json(data, filepath):
-    """原子写入单个数据文件（临时文件 + os.replace，见 atomic_json）。
-
-    这些文件都是"整体状态"（账号表 / cookie / 待选待退清单），没有增量合并
-    的语义，但同样不能写到一半失败把原文件截断——这几个文件丢了就没有备份。
-    """
-    atomic_write_json(data, filepath, indent=4)
-def load_accounts():
-    try:
-        with open(ensure_data_file(FILE_NAMES["accounts"]), "r", encoding="utf-8") as f: return json.load(f).get("accounts", [])
-    except: return []
-def save_accounts(data):
-    _write_json({"accounts": data}, FILES["accounts"])
-def load_courses():
-    try:
-        with open(ensure_data_file(FILE_NAMES["courses"]), "r", encoding="utf-8") as f: return json.load(f)
-    except: return {}
-def save_courses(data):
-    _write_json(data, FILES["courses"])
-def load_cookies_dict():
-    try:
-        with open(ensure_data_file(FILE_NAMES["cookies"]), "r", encoding="utf-8") as f: return json.load(f)
-    except: return {}
-def save_cookies_dict(data):
-    _write_json(data, FILES["cookies"])
-def load_delete_courses():
-    try:
-        with open(ensure_data_file(FILE_NAMES["delete_courses"]), "r", encoding="utf-8") as f: return json.load(f)
-    except: return {}
-def save_delete_courses(data):
-    _write_json(data, FILES["delete_courses"])
-
-
-_selected_courses_file_lock = threading.Lock()
-
-
-def load_selected_courses():
-    """读取所有账号共用的已选课程缓存。"""
-    try:
-        with open(ensure_data_file(FILE_NAMES["selected_courses"]), "r", encoding="utf-8") as f:
-            data = json.load(f)
-        return data if isinstance(data, dict) else {"accounts": {}}
-    except (OSError, ValueError):
-        return {"accounts": {}}
-
-
-def save_selected_courses_for_user(user_name, courses):
-    """原子更新一个账号的已选课程，同时保留文件中其他账号的数据。"""
-    if not user_name:
-        raise ValueError("账号名称不能为空")
-    with _selected_courses_file_lock:
-        data = load_selected_courses()
-        accounts = data.get("accounts")
-        if not isinstance(accounts, dict):
-            accounts = {}
-        accounts[user_name] = {
-            "updated_at": time.strftime("%Y-%m-%d %H:%M:%S"),
-            "courses": list(courses or []),
-        }
-        data = {"accounts": accounts}
-        _write_json(data, FILES["selected_courses"])
-    return data
-
-
-def selected_courses_for_user(user_name):
-    """返回账号的已选课程；从未成功查询过该账号时返回 None。"""
-    accounts = load_selected_courses().get("accounts", {})
-    entry = accounts.get(user_name) if isinstance(accounts, dict) else None
-    if not isinstance(entry, dict) or not isinstance(entry.get("courses"), list):
-        return None
-    return entry["courses"]
 
 # === PushPlus 推送 ===
 def send_push_notification(token, title, content):

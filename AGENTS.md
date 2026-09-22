@@ -2,7 +2,7 @@
 
 ## Teaching-plan data
 
-`fetch_teaching_plans.py` downloads the DHU public teaching plans for an
+`scripts/fetch_teaching_plans.py` downloads the DHU public teaching plans for an
 admissions year.  The checked-in 2026a snapshot is under
 `data/teaching_plans/2026a/`:
 
@@ -26,7 +26,7 @@ environment variables or transient command-line arguments:
 ```powershell
 $env:DHU_JSESSIONID = '<current session id>'
 $env:DHU_NEWJWGL = '<optional newjwgl cookie>'
-python fetch_teaching_plans.py --year-name 2026a --rxn-name 2026
+python scripts/fetch_teaching_plans.py --year-name 2026a --rxn-name 2026
 ```
 
 Use `--resume` to retain existing plan files during a retry, and inspect
@@ -38,7 +38,7 @@ for a different year so snapshots remain separate.
 
 All mutable application JSON lives directly under `data/` (for example
 `data/accounts.json`, `data/cookies.json`, and `data/courses_full.json`).  Use
-the helpers in `data_paths.py` instead of hard-coding root-level JSON paths.
+the repository helpers in `src/courseselect/repositories/` instead of hard-coding root-level JSON paths.
 They migrate a legacy root-level file on first access and ensure all future
 writes use `data/`.  Runtime data is intentionally ignored by Git; the
 versioned teaching-plan snapshots under `data/teaching_plans/` are the
@@ -46,7 +46,8 @@ exception.
 
 ## Course-selection HTTP API
 
-The endpoints under `/dhu/selectcourse/` are mirrored from the pages' own scripts in
+All DHU HTTP/CAS calls belong under `src/courseselect/api/client/`. The endpoints
+under `/dhu/selectcourse/` are mirrored from the pages' own scripts in
 `dhu/`. Treat those scripts as the authority when a request parameter is unclear —
 guessing a value can fail silently rather than raise.
 
@@ -67,7 +68,7 @@ by its `success` field, whenever this call site changes.
 After modifying the downloader or data, run:
 
 ```powershell
-python -m compileall -q fetch_teaching_plans.py
+python -m compileall -q scripts/fetch_teaching_plans.py
 python -c "import json; from pathlib import Path; [json.loads(p.read_text(encoding='utf-8')) for p in Path('data/teaching_plans/2026a').rglob('*.json')]"
 ```
 

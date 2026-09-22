@@ -6,7 +6,8 @@ import weakref
 
 from PyQt5.QtCore import QThread, QTimer, pyqtSlot, QObject, QEvent, Qt
 from PyQt5.QtWidgets import (QPlainTextEdit, QApplication, QWidget, QLayout,
-                             QScrollArea, QVBoxLayout, QDialog, QHeaderView)
+                             QScrollArea, QVBoxLayout, QDialog, QHeaderView,
+                             QMessageBox, QInputDialog, QFileDialog)
 
 
 def scrollable_content(content):
@@ -90,6 +91,8 @@ class InterfaceScale(QObject):
         self.scale = max(0.65, min(1.5, round(scale, 2)))
         self.app.setProperty("interfaceScale", self.scale)
         for window in self.app.topLevelWidgets():
+            if isinstance(window, (QMessageBox, QInputDialog, QFileDialog)):
+                continue
             self.apply(window)
 
     def eventFilter(self, obj, event):
@@ -103,7 +106,13 @@ class InterfaceScale(QObject):
             event.accept()
             return True
         if event.type() == QEvent.Show and isinstance(obj, QWidget) and obj.isWindow():
-            if isinstance(obj, QDialog) and not obj.property("responsiveDialog") and obj.layout():
+            standard_dialog = isinstance(obj, (QMessageBox, QInputDialog, QFileDialog))
+            if standard_dialog:
+                # These dialogs calculate and constrain their own size during Show;
+                # resizing them from inside that event can recurse in Qt.
+                return super().eventFilter(obj, event)
+            if (isinstance(obj, QDialog) and not obj.property("responsiveDialog")
+                    and obj.layout()):
                 obj.setProperty("responsiveDialog", True)
                 content = QWidget()
                 content.setLayout(obj.layout())
@@ -214,6 +223,7 @@ def workspace_style(dark):
         QPushButton#Primary {{ background: {accent}; color: white; border: none; }}
         QPushButton#Primary:hover {{ background: {hover}; }}
         QPushButton#Primary[running="true"] {{ background: #c94555; }}
+        QPushButton#AddAccountButton {{ padding: 0; font-family: "Segoe UI"; font-size: 20px; }}
         QPushButton:disabled {{ color: {muted}; background: {field}; border-color: {border}; }}
         QListWidget, QTableView, QTreeView {{ background: {field}; alternate-background-color: {surface}; border: 1px solid {border}; border-radius: 8px; outline: none; gridline-color: {border}; selection-background-color: {selected}; selection-color: {text}; }}
         QListWidget::item {{ padding: 12px; border-bottom: 1px solid {border}; }}

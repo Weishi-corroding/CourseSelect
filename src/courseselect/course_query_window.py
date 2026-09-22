@@ -10,7 +10,6 @@
 
 import sys
 import os
-import json
 import re
 import time
 
@@ -24,21 +23,28 @@ from PyQt5.QtWidgets import (
 )
 from PyQt5.QtGui import QFont, QColor, QBrush, QCursor
 from PyQt5.QtCore import Qt, QSize, pyqtSignal, QTimer
-from course_table_model import CourseTableModel
-from ui_components import (workspace_style, InterruptibleThread, BufferedLogView, scrollable_content,
-                           fit_window, install_interface_scale)
+from .course_table_model import CourseTableModel
+from .ui_components import (workspace_style, InterruptibleThread, BufferedLogView, scrollable_content,
+                            fit_window, install_interface_scale)
 from functools import lru_cache
-from data_paths import data_path, ensure_data_dir, ensure_data_file
+from .repositories import (
+    data_path,
+    ensure_data_dir,
+    ensure_data_file,
+    load_accounts,
+    load_cookies_dict,
+    read_json,
+    selected_courses_for_user,
+)
 
 # ── 抓取课程线程 ─────────────────────────────────────────────────────
-from course_fetcher import (
-    fetch_course_list, fetch_course_timetable, load_cookies_dict,
+from .api.client.course_catalog import (
+    fetch_course_list, fetch_course_timetable,
     cleanup_fetch_session, _parse_timetable_html, SessionExpired,
     load_existing_courses, merge_courses, save_json,
 )
 # 自动重新登录依赖
-from course_service import (load_accounts, refresh_cookies_for_user,
-                            selected_courses_for_user)
+from .api.client.course_selection import refresh_cookies_for_user
 
 
 class FetchCoursesThread(InterruptibleThread):
@@ -223,8 +229,7 @@ class FetchCoursesThread(InterruptibleThread):
         if not os.path.exists(path):
             return {}
         try:
-            with open(path, "r", encoding="utf-8") as f:
-                data = json.load(f)
+            data = read_json(path)
             mapping = {}
             for course in data.get("courses", []):
                 kcbh = course.get("kcbh", "")
@@ -416,8 +421,7 @@ DAY_OPTIONS = ["全部", "周一", "周二", "周三", "周四", "周五", "周�
 
 # ── 数据辅助函数 ──────────────────────────────────────────────────
 def load_courses(filepath):
-    with open(filepath, "r", encoding="utf-8") as f:
-        return json.load(f)
+    return read_json(filepath)
 
 
 @lru_cache(maxsize=2048)
@@ -917,8 +921,8 @@ class CourseQueryUI(QWidget):
         return (accounts[0].get("name", ""), "") if accounts else ("", "")
 
     # ── 抓取操作 ─────────────────────────────────────────────────
-    def _confirm_fetch_options(self, summary):
-        """显示抓取确认框，并返回是否跳过课程间的礼貌等待。"""
+    def _build_fetch_confirmation(self, summary):
+        """Build a readable native message box without rewriting its Qt layout."""
         dialog = QMessageBox(self)
         dialog.setIcon(QMessageBox.Question)
         dialog.setWindowTitle("确认抓取")
@@ -929,6 +933,19 @@ class CourseQueryUI(QWidget):
         dialog.setCheckBox(fast_mode)
         dialog.setStandardButtons(QMessageBox.Yes | QMessageBox.No)
         dialog.setDefaultButton(QMessageBox.No)
+        app = QApplication.instance()
+        scale = float(app.property("interfaceScale") or 1.0) if app else 1.0
+        screen = dialog.screen() or QApplication.primaryScreen()
+        available = screen.availableGeometry()
+        dialog.setMinimumSize(
+            min(max(460, round(520 * scale)), round(available.width() * 0.85)),
+            min(max(210, round(230 * scale)), round(available.height() * 0.75)),
+        )
+        return dialog, fast_mode
+
+    def _confirm_fetch_options(self, summary):
+        """显示抓取确认框，并返回是否跳过课程间的礼貌等待。"""
+        dialog, fast_mode = self._build_fetch_confirmation(summary)
         if dialog.exec_() != QMessageBox.Yes:
             return None
         return fast_mode.isChecked()
@@ -1042,11 +1059,23 @@ class CourseQueryUI(QWidget):
     # ── 操作 ────────────────────────────────────────────────────
     def _do_load(self):
         path, _ = QFileDialog.getOpenFileName(
-            self, "打开课程数据文件", os.path.dirname(__file__),
+            self, "打开课程数据文件", ensure_data_dir(),
             "JSON 文件 (*.json);;所有文件 (*)"
         )
         if path:
             self._load_file(path)
+
+    def reload_default_data(self):
+        """Reload the canonical course catalog after a repository import."""
+        path = ensure_data_file("courses_full.json")
+        self.data = None
+        self.engine = None
+        if os.path.exists(path):
+            self._load_file(path)
+        else:
+            self.table_model.set_rows([])
+            self.count_label.setText("⚠️ 请先加载数据文件")
+            self._show_status("默认课程数据文件不存在")
 
     def _load_file(self, path):
         try:
