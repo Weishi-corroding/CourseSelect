@@ -1,0 +1,10 @@
+{
+  "name": "@courseselect/react-core",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": { ".": "./src/index.ts", "./panel": "./src/CourseSelectPanel.tsx" },
+  "scripts": { "check": "tsc --noEmit", "test": "vitest run" },
+  "dependencies": { "cheerio": "^1.2.0", "fetch-cookie": "^3.2.0", "node-forge": "^1.3.1", "react": "^19.2.0", "tough-cookie": "^6.0.0" },
+  "devDependencies": { "@types/node": "^22.10.0", "@types/node-forge": "^1.3.11", "@types/react": "^19.2.0", "typescript": "^5.9.3", "vitest": "^3.2.0" }
+}

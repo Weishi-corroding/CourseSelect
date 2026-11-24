@@ -4,6 +4,8 @@
 
 最新 Windows 版本可在 [GitHub Releases](https://github.com/Weishi-corroding/CourseSelect/releases) 下载。
 
+React + TypeScript 移植模块位于 [typescript/](typescript/README.md)，已接入 XxtSign Android 本地客户端；原 Windows 程序仍可独立使用。
+
 ## 功能
 
 - 管理多个选课人及其登录 Cookie。
