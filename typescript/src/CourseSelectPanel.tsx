@@ -11,6 +11,8 @@ export default function CourseSelectPanel({ request, onError }: CourseSelectPane
   const [term, setTerm] = useState(88), [opened, setOpened] = useState(''), [captcha, setCaptcha] = useState<{ id: string; image: string; code: string } | null>(null);
   const [oldCourse, setOldCourse] = useState('');
   const account = state.accounts.find(a => a.id === state.currentAccount);
+  const [semesterMonday, setSemesterMonday] = useState(''), [semesterWeek, setSemesterWeek] = useState(1);
+  useEffect(() => { setSemesterMonday(account?.timetable?.anchorMonday ?? ''); setSemesterWeek(account?.timetable?.anchorWeek ?? 1); }, [account?.id, account?.timetable?.anchorMonday, account?.timetable?.anchorWeek]);
   const refresh = useCallback(() => request<CourseSelectView>('/state').then(value => { setState(value); setTerm(value.termId); }), [request]);
   useEffect(() => { let active = true; const update = () => { if (active) void refresh().catch(onError); }; update(); const timer = setInterval(update, 10000); return () => { active = false; clearInterval(timer); }; }, [refresh, onError]);
   async function action(path: string, body: Record<string, unknown> = {}, message = '') {
@@ -52,6 +54,7 @@ export default function CourseSelectPanel({ request, onError }: CourseSelectPane
     {account && <>
       <nav className="cs-tabs" aria-label="教务功能">{(['selected', 'catalog', 'tasks'] as const).map((item, i) => <button key={item} aria-current={tab === item ? 'page' : undefined} onClick={() => setTab(item)}>{['已选课程', '课程查询', '待选与监控'][i]}</button>)}</nav>
       {tab === 'selected' && <><div className="cs-toolbar"><h3>已选课程</h3><button className="secondary" disabled={busy} onClick={() => void action('/selected', {}, '已刷新已选课程。')}>{busy ? '正在读取…' : '刷新已选课程'}</button></div>
+        {account.timetable && <div className="cs-timetable"><p>本学期课表已保存 · 学期 {account.timetable.termId ?? '未知'} · {new Date(account.timetable.checkedAt).toLocaleString('zh-CN')}</p><p>作业与签到监控按下方学期周次判断是否结课；请在手机设置中关联此教务账号。</p><div className="cs-toolbar"><label>某一周的周一<input type="date" value={semesterMonday} onChange={e => setSemesterMonday(e.target.value)} disabled={busy}/></label><label>对应教学周<input type="number" min="1" max="30" value={semesterWeek} onChange={e => setSemesterWeek(Number(e.target.value))} disabled={busy}/></label><button className="secondary" disabled={busy || !semesterMonday} onClick={() => void action('/timetable/semester', { accountId: account.id, anchorMonday: semesterMonday, anchorWeek: semesterWeek }, '课表学期已保存。')}>保存课表学期</button></div></div>}
         {!account.selected.length && <p className="panel-note">点击刷新，从教务系统读取已选课程。</p>}
         <div className="cs-list">{account.selected.map(course => <article key={`${course.courseCode}:${course.classNo}`}><h4>{course.courseName}</h4><p>{course.courseCode} · {course.classNo}班 · {course.teacher} · {course.credit}学分</p>
           {course.schedule.map((s, i) => <small key={i}>{s.weeks} {s.time} {s.classroom}</small>)}

@@ -1,9 +1,10 @@
 import { AcademicClient, CourseSelectError } from './client';
 import { selectionResult } from './parser';
 import type { SerializedCookieJar } from 'tough-cookie';
-import type { AccountView, CourseSelectView, Host, Section, SelectedCourse, SelectionTask } from './types';
+import type { AccountView, CourseSelectView, Host, Section, SelectedCourse, SelectionTask, SavedTimetable } from './types';
+import { validateSemester } from './timetable';
 
-interface Account { id: string; username: string; password?: string; cookies: SerializedCookieJar; selected: SelectedCourse[]; expired?: boolean }
+interface Account { id: string; username: string; password?: string; cookies: SerializedCookieJar; selected: SelectedCourse[]; expired?: boolean; timetable?: SavedTimetable }
 interface State { version: 1; accounts: Account[]; currentAccount: string; termId: number; courses: CourseSelectView['courses']; sections: CourseSelectView['sections']; tasks: SelectionTask[]; drops: Record<string, 'pending' | 'done'> }
 export class CourseSelectManager {
   private state?: State;
@@ -37,7 +38,7 @@ export class CourseSelectManager {
     }
   }
   private view(): CourseSelectView {
-    return { accounts: this.state!.accounts.map(a => ({ id: a.id, username: a.username, signedIn: !a.expired, savedPassword: !!a.password, selected: a.selected })),
+    return { accounts: this.state!.accounts.map(a => ({ id: a.id, username: a.username, signedIn: !a.expired, savedPassword: !!a.password, selected: a.selected, timetable: a.timetable })),
       currentAccount: this.state!.currentAccount, termId: this.state!.termId, courses: this.state!.courses, sections: this.state!.sections, tasks: this.state!.tasks, background: false };
   }
   private async notify(task: SelectionTask, title: string) {
@@ -45,6 +46,10 @@ export class CourseSelectManager {
   }
   private async selected(account: Account) {
     const result = await this.read(account, client => client.selected()); account.selected = result.courses;
+    const previous = account.timetable;
+    account.timetable = { termId: result.termId, checkedAt: this.now(), courses: structuredClone(result.courses),
+      anchorMonday: previous?.termId === result.termId ? previous?.anchorMonday ?? null : null,
+      anchorWeek: previous?.termId === result.termId ? previous?.anchorWeek ?? 1 : 1 };
     if (result.termId) this.state!.termId = result.termId;
     for (const [key, status] of Object.entries(this.state!.drops)) if (status === 'pending' && key.startsWith(account.id + ':')
       && !account.selected.some(c => key === `${account.id}:${c.courseCode}:${c.classNo}`)) this.state!.drops[key] = 'done';
@@ -57,8 +62,9 @@ export class CourseSelectManager {
     await this.save(); return result.courses;
   }
   dispatch<T>(path: string, body: Record<string, unknown> = {}): Promise<T> {
-    const operation = this.queue.catch(() => {}).then(async () => { await this.load(); try { const value = await this.route(path, body); await this.save(); return value as T; }
-      catch (error) { await this.save(); throw error; } });
+    const readonly = path === '/state' || path === '/timetables';
+    const operation = this.queue.catch(() => {}).then(async () => { await this.load(); try { const value = await this.route(path, body); if (!readonly) await this.save(); return (readonly ? structuredClone(value) : value) as T; }
+      catch (error) { if (!readonly) await this.save(); throw error; } });
     this.queue = operation.catch(() => {}); return operation;
   }
   private section(cttId: string) {
@@ -85,12 +91,13 @@ export class CourseSelectManager {
   private async route(path: string, body: Record<string, unknown>) {
     if (path === '/__tick') { await this.runDue(); return this.view(); }
     if (path === '/state') return this.view();
+    if (path === '/timetables') return { accounts: this.view().accounts };
     if (path === '/login') {
       const username = String(body.username ?? '').trim(), password = String(body.password ?? '');
       if (!username || !password || username.length > 128 || password.length > 512) throw new CourseSelectError('ACADEMIC_INPUT', '请输入有效的统一认证账号和密码。');
       const client = new AcademicClient(this.host.fetch); await client.login(username, password);
       let account = this.state!.accounts.find(a => a.username === username);
-      const next: Account = { id: account?.id ?? globalThis.crypto.randomUUID(), username, cookies: client.snapshot(), selected: [], ...(body.remember === true ? { password } : {}) };
+      const next: Account = { id: account?.id ?? globalThis.crypto.randomUUID(), username, cookies: client.snapshot(), selected: account?.selected ?? [], timetable: account?.timetable, ...(body.remember === true ? { password } : {}) };
       if (account) this.state!.accounts[this.state!.accounts.indexOf(account)] = next; else this.state!.accounts.push(next);
       this.state!.currentAccount = next.id; this.clients.set(next.id, client); await this.save(); return this.view();
     }
@@ -100,8 +107,14 @@ export class CourseSelectManager {
       this.state!.tasks = this.state!.tasks.filter(t => t.accountId !== id); this.state!.currentAccount = this.state!.accounts[0]?.id ?? ''; return this.view();
     }
     if (path === '/stop-all') { for (const task of this.state!.tasks) if (task.state === 'watching') { task.state = 'paused'; task.message = '手机后台监控已停止。'; } return this.view(); }
+    if (path === '/timetable/semester') {
+      const target = this.account(String(body.accountId ?? this.state!.currentAccount));
+      if (!target.timetable?.termId) throw new CourseSelectError('ACADEMIC_TIMETABLE', '请先刷新该账号的已选课程，保存本学期课表。');
+      const semester = validateSemester(String(body.anchorMonday ?? ''), Number(body.anchorWeek));
+      Object.assign(target.timetable, semester); return this.view();
+    }
     const account = this.account();
-    if (path === '/selected') { await this.selected(account); return this.view(); }
+    if (path === '/selected') { await this.selected(body.accountId ? this.account(String(body.accountId)) : account); return this.view(); }
     if (path === '/catalog') {
       const term = Number(body.termId ?? this.state!.termId); if (!Number.isSafeInteger(term) || term < 1 || term > 10000) throw new CourseSelectError('ACADEMIC_INPUT', '学期编号无效。');
       const courses = await this.read(account, client => client.catalog(term));

@@ -1,8 +1,10 @@
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { AcademicClient, officialUrl } from '../src/client';
 import { CourseSelectManager } from '../src/manager';
 import { parseSections, parseSelected, selectionResult } from '../src/parser';
 import type { CourseSelectView } from '../src/types';
+import { teachingWeeks, teachingSlots, projectTimetable, validateSemester } from '../src/timetable';
+import type { SavedTimetable } from '../src/types';
 
 const origin = process.env.ACADEMIC_TEST_BASE || 'http://127.0.0.1:4900/academic';
 const transport: typeof fetch = async (input, init) => {
@@ -25,6 +27,28 @@ async function environment() {
   return { manager, host, saved: () => saved, notices };
 }
 describe('CourseSelect portable core against the stateful Postman contract', () => {
+  it('reads saved timetables without rewriting the catalog and returns an isolated snapshot', async () => {
+    const { manager, host } = await environment(); await manager.dispatch('/selected');
+    const writes = vi.spyOn(host.storage, 'write');
+    try {
+      const value = await manager.dispatch<Pick<CourseSelectView, 'accounts'>>('/timetables');
+      value.accounts[0]!.timetable!.courses.length = 0;
+      expect((await manager.dispatch<Pick<CourseSelectView, 'accounts'>>('/timetables')).accounts[0]!.timetable!.courses).toHaveLength(1);
+      expect(writes).not.toHaveBeenCalled();
+    } finally { writes.mockRestore(); }
+  });
+  it('saves an account-specific timetable and keeps its semester separate from the course catalog', async () => {
+    const { manager, host } = await environment();
+    let view = await manager.dispatch<CourseSelectView>('/selected');
+    expect(view.accounts[0]!.timetable).toMatchObject({ termId: 88, anchorMonday: null, courses: [{ cttId: '1001' }] });
+    await manager.dispatch('/timetable/semester', { accountId: view.currentAccount, anchorMonday: '2026-09-07', anchorWeek: 1 });
+    await manager.dispatch('/catalog', { termId: 99 });
+    view = await new CourseSelectManager(host).dispatch<CourseSelectView>('/state');
+    expect(view.termId).toBe(99); expect(view.accounts[0]!.timetable).toMatchObject({ termId: 88, anchorMonday: '2026-09-07', anchorWeek: 1 });
+    await manager.dispatch('/selected');
+    view = await manager.dispatch<CourseSelectView>('/state');
+    expect(view.accounts[0]!.timetable!.anchorMonday).toBe('2026-09-07');
+  });
   it('uses CAS RSA and separate cookies, then parses enrollCourses rather than first preferences', async () => {
     const { manager, saved } = await environment();
     const value = await manager.dispatch<CourseSelectView>('/selected');
@@ -106,4 +130,31 @@ describe('response and nested table parsers', () => {
   });
   it.each(['http://jwgl.dhu.edu.cn/', 'https://jwgl.dhu.edu.cn.evil.test/', 'https://user:secret@cas.dhu.edu.cn/'])('blocks %s', url => { expect(() => officialUrl(url)).toThrow(); });
   it('recognizes only explicit success', () => { expect(selectionResult({ success: false, msg: 'true' })).toBe('rejected'); expect(selectionResult({ success: true, msg: 'F' })).toBe('captcha'); });
+});
+
+describe('saved teaching timetable', () => {
+  it('keeps a partially missing lesson so the course cannot be falsely marked as ended', () => {
+    const courses = parseSelected({ enrollCourses: [{ courseCode: 'C1', jxbdm: 1, classNo: 1, courseName: '部分缺失',
+      useWeek1: '1-8周', classTime1: '周一.1.2节', useWeek2: '9-16周', classTime2: null }] });
+    const table: SavedTimetable = { termId: 88, checkedAt: 1, anchorMonday: '2026-11-23', anchorWeek: 9, courses };
+    expect(projectTimetable(table, Date.parse('2026-11-24T12:00:00+08:00'))[0]!.state).toBe('unknown');
+  });
+  it('parses mixed odd and even ranges clause by clause', () => {
+    expect(teachingWeeks('1-7周(单), 8-12周(双),15周')).toEqual([1,3,5,7,8,10,12,15]);
+  });
+  it.each(['待定', '1-31周', '8-3周', '1-16周补课'])('rejects unknown weeks %s', value => { expect(() => teachingWeeks(value)).toThrow(); });
+  it('preserves gaps in enumerated lesson periods', () => {
+    const slots = teachingSlots({ weeks: '3-18周', time: '周三.1.2.5.6节', classroom: '' });
+    expect(slots.map(s => [s.weekday,s.startMinute,s.endMinute])).toEqual([[3,495,585],[3,780,870]]);
+  });
+  it('ends only after the last actual lesson, including odd/even weeks and future classes', () => {
+    const table: SavedTimetable = { termId: 88, checkedAt: 1, anchorMonday: '2026-11-23', anchorWeek: 9, courses: [
+      { courseCode: 'C1', courseName: '单周课', classNo: '1', cttId: '1', teacher: '', credit: '', schedule: [{ weeks: '1-9周(单)', time: '周二.1.2节', classroom: '' }] },
+      { courseCode: 'C2', courseName: '未来课', classNo: '1', cttId: '2', teacher: '', credit: '', schedule: [{ weeks: '12-16周', time: '周二.1.2节', classroom: '' }] },
+      { courseCode: 'C3', courseName: '缺课表', classNo: '1', cttId: '3', teacher: '', credit: '', schedule: [] },
+    ] };
+    expect(projectTimetable(table, Date.parse('2026-11-24T09:44:59+08:00')).map(c=>c.state)).toEqual(['active','active','unknown']);
+    expect(projectTimetable(table, Date.parse('2026-11-24T09:45:00+08:00')).map(c=>c.state)).toEqual(['ended','active','unknown']);
+  });
+  it.each(['2026-11-24', '2026-02-30', 'invalid'])('refuses an invalid Monday %s', monday => { expect(() => validateSemester(monday, 9)).toThrow(); });
 });

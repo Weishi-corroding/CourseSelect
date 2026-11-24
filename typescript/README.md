@@ -10,6 +10,10 @@
 
 Android 集成位置为 `D:\Code\XxtSign\app\mobile`。该应用通过 `tools/sync-course-select.mjs` 将本模块源码复制进自身仓库，构建不依赖桌面工程绝对路径；更新移植模块后再执行同步。账号密码与 Cookie 不进入源码快照。
 
+已选查询会按账号保存带学期编号、更新时间和课程周次的 `SavedTimetable`，通过 `/timetable/semester` 保存学期锚点，通过只读 `/timetables` 提供隔离的课表快照。课程目录查询的学期与已选课表学期分开保存；切换实际已选学期时清除旧锚点，要求重新确认。
+
+`src/timetable.ts` 解析单双周、周次范围、星期和连续/不连续节次，按香港时间计算最后一次实际下课时间，输出未结课、已结课或状态待确认。课表缺失或无法解析时不会假定仍在上课。Android 使用该快照限制作业范围，并提供学习通教学班关联和一键加入签到监控；不读取桌面 JSON 凭据。
+
 ```powershell
 npm ci
 npm run check

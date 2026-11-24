@@ -37,7 +37,7 @@ export function selectedRows(payload: unknown): Record<string, unknown>[] {
 export function parseSelected(payload: unknown): SelectedCourse[] {
   return selectedRows(payload).map(row => ({ courseCode: text(row.courseCode ?? row.kcbh), courseName: text(row.courseName ?? row.kcmc),
     classNo: text(row.classNo), cttId: text(row.cttId ?? row.jxbdm), teacher: text(row.teachName ?? row.techName), credit: text(row.credit ?? row.xf),
-    schedule: [1, 2, 3, 4].flatMap(i => row[`classTime${i}`] ? [{ weeks: text(row[`useWeek${i}`]), time: text(row[`classTime${i}`]), classroom: text(row[`classRoom${i}`]) }] : []) }));
+    schedule: [1, 2, 3, 4].flatMap(i => row[`classTime${i}`] || row[`useWeek${i}`] ? [{ weeks: text(row[`useWeek${i}`]), time: text(row[`classTime${i}`]), classroom: text(row[`classRoom${i}`]) }] : []) }));
 }
 export function selectionResult(value: unknown): 'accepted' | 'captcha' | 'already' | 'rejected' | 'uncertain' {
   if (value === true) return 'accepted';
