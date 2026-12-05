@@ -1,0 +1,190 @@
+// @vitest-environment jsdom
+import React, { act } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { afterEach, expect, it, vi } from "vitest";
+import Workspace from "../src/Workspace";
+import type { DesktopView } from "../server/runtime";
+let root: Root | undefined;
+afterEach(async () => {
+  if (root) await act(async () => root!.unmount());
+  root = undefined;
+  document.body.replaceChildren();
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+});
+const view: DesktopView = {
+  catalogInfo: { termId: 89, termName: "2027 春学期", recordedAt: "fixture" },
+  accounts: [
+    {
+      id: "a",
+      username: "fixture",
+      signedIn: true,
+      savedPassword: true,
+      selected: [],
+    },
+  ],
+  people: [
+    {
+      id: "a",
+      name: "虚构选课人",
+      username: "fixture",
+      signedIn: true,
+      savedPassword: true,
+    },
+  ],
+  currentAccount: "a",
+  termId: 89,
+  courses: [],
+  sections: {},
+  tasks: [
+    {
+      id: "task1",
+      accountId: "a",
+      kind: "select",
+      mode: "pickup",
+      state: "paused",
+      candidates: [],
+      prerequisites: [],
+      interval: 0.5,
+      nextAt: 0,
+      attempts: 0,
+      updatedAt: 0,
+      message: "尚未启动",
+      failures: 0,
+      section: {
+        cttId: "294277",
+        courseCode: "130101",
+        classNo: "1",
+        courseName: "数据结构",
+        teacher: "冯向阳",
+        capacity: 95,
+        enrolled: 89,
+        applied: 0,
+        campus: "",
+        scope: "",
+        schedule: [],
+      },
+    },
+  ],
+  background: true,
+  settings: {
+    concurrency: 6,
+    interval: 0.5,
+    theme: "dark",
+    pushConfigured: true,
+  },
+  logs: [{ id: 1, at: 1, level: "success", message: "已确认选课结果" }],
+  running: 0,
+  fetchProgress: { running: false, current: 0, total: 0, message: "" },
+};
+async function page(name: string, value = view) {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  const el = document.createElement("div");
+  document.body.append(el);
+  root = createRoot(el);
+  const action = vi.fn(async () => true),
+    request = vi.fn();
+  await act(async () =>
+    root!.render(
+      React.createElement(Workspace, {
+        view: structuredClone(value),
+        request,
+        act: action,
+        page: name,
+      }),
+    ),
+  );
+  return { el, action };
+}
+const click = async (el: Element) =>
+  act(async () => (el as HTMLElement).click());
+it("shows full course/teacher/id labels and requires confirmation for batch starts", async () => {
+  vi.spyOn(window, "confirm").mockReturnValue(true);
+  const { el, action } = await page("tasks");
+  expect(el.textContent).toContain("数据结构 · 冯向阳 · 课程编号 294277");
+  await click(el.querySelector('[aria-label="选择任务 294277"]')!);
+  await click(
+    [...el.querySelectorAll("button")].find(
+      (b) => b.textContent === "确认启动所选",
+    )!,
+  );
+  expect(action).toHaveBeenCalledWith(
+    "/desktop/start-many",
+    expect.objectContaining({
+      ids: ["task1"],
+      confirm: true,
+      mode: "pickup",
+      interval: 0.5,
+    }),
+  );
+});
+it("does not start when the user cancels or settings fail", async () => {
+  const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
+  const { el, action } = await page("tasks");
+  await click(el.querySelector('[aria-label="选择任务 294277"]')!);
+  const start = [...el.querySelectorAll("button")].find(
+    (b) => b.textContent === "确认启动所选",
+  )!;
+  await click(start);
+  expect(action).not.toHaveBeenCalled();
+  confirm.mockReturnValue(true);
+  action.mockResolvedValue(false);
+  await click(start);
+  expect(action).not.toHaveBeenCalledWith(
+    "/desktop/start-many",
+    expect.anything(),
+  );
+});
+it("exposes migration, full fetch, batch login, push and theme controls", async () => {
+  const { el, action } = await page("settings");
+  expect(el.textContent).toContain("导入旧 Python 配置目录");
+  expect(el.textContent).toContain("开始抓取");
+  expect(
+    el.querySelector('[aria-label="PushPlus Token"]')?.getAttribute("type"),
+  ).toBe("password");
+  await click(
+    [...el.querySelectorAll("button")].find(
+      (b) => b.textContent === "切换为浅色模式",
+    )!,
+  );
+  expect(action).toHaveBeenCalledWith("/desktop/settings", { theme: "light" });
+});
+it("renders logs and exports without displaying stored secrets", async () => {
+  const { el, action } = await page("logs");
+  expect(el.textContent).toContain("已确认选课结果");
+  await click(
+    [...el.querySelectorAll("button")].find(
+      (b) => b.textContent === "导出日志",
+    )!,
+  );
+  expect(action).toHaveBeenCalledWith("/desktop/export-logs");
+});
+it("selects the official 2026 spring ID when starting a catalog fetch", async () => {
+  vi.spyOn(window, "confirm").mockReturnValue(true);
+  const { el, action } = await page("settings");
+  const picker = el.querySelector<HTMLSelectElement>('[aria-label="抓取学期"]')!;
+  expect(picker.tagName).toBe("SELECT");
+  expect([...picker.options].find(option => option.textContent === "2026春")?.value).toBe("85");
+  expect([...picker.options].some(option => ["86", "87"].includes(option.value))).toBe(false);
+  await act(async () => { picker.value = "85"; picker.dispatchEvent(new Event("change", { bubbles: true })); });
+  await click([...el.querySelectorAll("button")].find(button => button.textContent === "开始抓取")!);
+  expect(action).toHaveBeenCalledWith("/desktop/fetch", expect.objectContaining({ termId: 85 }));
+});
+it('shows WebProxy verification, sends only on a click and clears a submitted code', async () => {
+  const waiting = structuredClone(view);
+  waiting.accounts[0].signedIn = false;
+  waiting.accounts[0].loginChallenge = { method: 'workwechat', sent: true, expiresAt: Date.now() + 300000, resendAt: 0 };
+  const { el, action } = await page('settings', waiting);
+  expect(action).not.toHaveBeenCalled();
+  await click([...el.querySelectorAll('button')].find(button => button.textContent === '重新发送企业微信验证码')!);
+  expect(action).toHaveBeenCalledWith('/login/code', { accountId: 'a' });
+  const input = el.querySelector<HTMLInputElement>('[autocomplete="one-time-code"]')!;
+  expect(input.type).toBe('password');
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, '123456');
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  await act(async () => input.closest('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })));
+  expect(action).toHaveBeenCalledWith('/login/verify', { accountId: 'a', code: '123456' });
+  expect(input.value).toBe('');
+});

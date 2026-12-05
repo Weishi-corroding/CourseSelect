@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """
 最终修正版：Windows 11 Glassmorphism UI
-功能升级：无限轮次 + 多线程并发 + 统一日志 + 定时启动 + 浏览器选择 + 微信推送 + 捡漏模式(完美模拟+交互修正)
+功能升级：无限轮次 + 多线程并发 + 统一日志 + 定时启动 + WebProxy 登录 + 微信推送 + 捡漏模式
 """
 import os
 import json
@@ -14,7 +14,7 @@ from PyQt5.QtWidgets import (
     QMainWindow, QWidget, QVBoxLayout, QHBoxLayout,
     QLabel, QLineEdit, QPushButton, QTextEdit, QComboBox,
     QGridLayout, QFrame, QTabWidget, QMessageBox, QFileDialog,
-    QListWidget, QDialog, QSizePolicy, QInputDialog,
+    QListWidget, QListWidgetItem, QDialog, QSizePolicy, QInputDialog,
     QCheckBox, QScrollArea, QApplication, QFormLayout,
     QDialogButtonBox, QTreeWidget, QTreeWidgetItem, QHeaderView,
     QAbstractItemView
@@ -34,6 +34,7 @@ from course_service import (
 
 file_lock = QMutex()
 from ui_components import BufferedLogView, InterruptibleThread, workspace_style
+from course_fetcher import normalize_course_snapshot
 
 
 class SessionRefreshMixin:
@@ -520,7 +521,7 @@ class UpgradeWorker(SessionRefreshMixin, InterruptibleThread):
         path = getattr(getattr(self, 'parent', None), 'PICKUP_DATA_FILE', "courses_full.json")
         try:
             with open(path, "r", encoding="utf-8") as f:
-                self._course_data = json.load(f)
+                self._course_data = normalize_course_snapshot(json.load(f))
         except:
             self._course_data = {}
         return self._course_data
@@ -748,6 +749,22 @@ class PreWorkThread(SessionRefreshMixin, InterruptibleThread):
 
 
 class CookieUpdateWorker(InterruptibleThread):
+    code_requested = pyqtSignal(str)
+
+    def request_login_code(self, name):
+        self._login_code = ""
+        self._login_code_event = threading.Event()
+        self.code_requested.emit(name)
+        deadline = time.monotonic() + 300
+        while self.is_running and time.monotonic() < deadline:
+            if self._login_code_event.wait(0.1):
+                code, self._login_code = self._login_code, ""
+                return code
+        return ""
+
+    def supply_login_code(self, code):
+        self._login_code = code
+        self._login_code_event.set()
     log_signal = pyqtSignal(str)
     result_signal = pyqtSignal(int, int)
 
@@ -765,7 +782,8 @@ class CookieUpdateWorker(InterruptibleThread):
                 self.log_signal.emit(f"[{index}/{len(self.accounts)}] 正在更新 {name}")
                 try:
                     cookies = get_cookies(account['username'], account['password'],
-                                          report_callback=self.log_signal.emit)
+                                          report_callback=self.log_signal.emit,
+                                          otp_callback=lambda: self.request_login_code(name))
                     if not cookies:
                         raise RuntimeError("未获取到有效 Cookie")
                     with QMutexLocker(file_lock):
@@ -1014,8 +1032,8 @@ class CaptchaImageWorker(QThread):
 
     def run(self):
         try:
-            import requests
-            with requests.get(
+            from webproxy_http import WebProxySession
+            with WebProxySession() as session, session.get(
                 "https://jwgl.dhu.edu.cn/dhu/captcha/code",
                 headers={
                     "User-Agent": ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
@@ -1028,7 +1046,7 @@ class CaptchaImageWorker(QThread):
                 response.raise_for_status()
                 self.image_signal.emit(response.content)
         except Exception as exc:
-            self.error_signal.emit(f"加载失败，点击刷新重试: {exc}")
+            self.error_signal.emit("WebProxy 验证码加载失败，请更新登录后重试。")
 
 
 class CaptchaDialog(QDialog):
@@ -1773,7 +1791,7 @@ class ProductionGlassmorphismUI(QMainWindow):
         layout.setContentsMargins(0, 12, 0, 0)
         columns = QHBoxLayout()
         for title, hint, attr, callback in (
-            ("待选课程", "添加课程编号；选择后按 Delete 删除", "course_list", self.add_new_course),
+            ("待选课程", "课程名称 · 教师 · 课程编号；选择后按 Delete 删除", "course_list", self.add_new_course),
             ("待退课程", "启动前优先退选；选择后按 Delete 删除", "delete_course_list", self.add_delete_course),
         ):
             card = QFrame()
@@ -1977,8 +1995,17 @@ class ProductionGlassmorphismUI(QMainWindow):
             if u: self.user_info_label.setText(f"ID: {u['username']}")
             c_data = load_courses()
             self.course_list.clear()
+            course_info = self._load_pickup_course_map()
             for c in c_data.get(username, []):
-                self.course_list.addItem(str(c))
+                course_id = str(c)
+                info = course_info.get(course_id, {})
+                name = info.get("kcmc") or "课程名称未找到"
+                teacher = info.get("teacher") or "教师未提供"
+                text = f"{name} · {teacher} · 课程编号 {course_id}"
+                item = QListWidgetItem(text)
+                item.setData(Qt.UserRole, course_id)
+                item.setToolTip(text)
+                self.course_list.addItem(item)
             d_data = load_delete_courses()
             self.delete_course_list.clear()
             for c in d_data.get(username, []):
@@ -2171,10 +2198,22 @@ class ProductionGlassmorphismUI(QMainWindow):
         self.tabs.setCurrentIndex(1)
         self.log_display.append(f"开始更新 {len(selected)} 个账号的 Cookie…")
         self.cookie_worker.log_signal.connect(self.log_display.append)
+        self.cookie_worker.code_requested.connect(self._webproxy_login_code)
         self.cookie_worker.result_signal.connect(
             lambda ok, failed: self.log_display.append(f"Cookie 更新完成：成功 {ok}，失败 {failed}"))
         self.cookie_worker.finished.connect(self._cookie_update_finished)
         self.cookie_worker.start()
+
+    def _webproxy_login_code(self, name):
+        worker = self.cookie_worker
+        if worker is None or not worker.is_running:
+            return
+        code, accepted = QInputDialog.getText(
+            self, "WebProxy 企业微信验证",
+            f"{name}：验证码已发送至企业微信，请输入六位验证码。",
+            QLineEdit.Password,
+        )
+        worker.supply_login_code(code.strip() if accepted else "")
 
     def _cookie_update_finished(self):
         self.cookie_worker.deleteLater()
@@ -2308,7 +2347,7 @@ class ProductionGlassmorphismUI(QMainWindow):
     def highlight_successful_courses(self, course_id):
         for i in range(self.course_list.count()):
             item = self.course_list.item(i)
-            if item.text() == course_id:
+            if item.data(Qt.UserRole) == str(course_id):
                 item.setBackground(QColor(0, 100, 50))
                 item.setForeground(QColor(0, 255, 127))
 
@@ -2376,7 +2415,7 @@ class ProductionGlassmorphismUI(QMainWindow):
     PICKUP_DATA_FILE = "courses_full.json"
 
     def _load_pickup_course_map(self):
-        """从 courses_full.json 加载 cttId → kcbh 映射及课程名称"""
+        """从 courses_full.json 加载 cttId 对应的课程代码、名称与教师。"""
         if not os.path.exists(self.PICKUP_DATA_FILE):
             return {}
         try:
@@ -2384,7 +2423,7 @@ class ProductionGlassmorphismUI(QMainWindow):
                 data = json.load(f)
         except:
             return {}
-        ctt_to_kcbh = {}   # cttId → {kcbh, kcmc}
+        ctt_to_kcbh = {}   # cttId → {kcbh, kcmc, teacher}
         for course in data.get("courses", []):
             kcbh = course.get("kcbh", "")
             kcmc = course.get("kcmc", "")
@@ -2394,7 +2433,10 @@ class ProductionGlassmorphismUI(QMainWindow):
             for cls in timetable.get("classes", []):
                 ctt_id = cls.get("cttId", "")
                 if ctt_id:
-                    ctt_to_kcbh[ctt_id] = {"kcbh": kcbh, "kcmc": kcmc}
+                    ctt_to_kcbh[str(ctt_id)] = {
+                        "kcbh": kcbh, "kcmc": kcmc,
+                        "teacher": cls.get("teacher_name") or cls.get("teacher") or "",
+                    }
         return ctt_to_kcbh
 
     def start_pickup_mode_dialog(self):

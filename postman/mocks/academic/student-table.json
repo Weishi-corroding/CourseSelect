@@ -1,0 +1,5 @@
+{
+  "success": true,
+  "list": [{"ID": 99001, "KCBH": "UNSCHEDULED", "KCMC": "虚构集中实践", "XM": "实践教师", "SZBH": 1, "PD": 0}],
+  "content": "<table><tr><td>节</td><td>星期一</td><td>星期二</td><td>星期三</td><td>星期四</td><td>星期五</td><td>星期六</td><td>星期日</td></tr><tr><td>一节</td><td rowspan=2>虚构历史课程 1-16周 测试教师 松1101</td><td>虚构交替课程 1-8周 另一教师 松1102<br>虚构历史课程 9-16周 测试教师 松1103</td><td rowspan=2></td><td rowspan=2></td><td rowspan=2></td><td rowspan=2></td><td rowspan=2></td></tr><tr><td>二节</td><td>虚构交替课程 1-8周 另一教师 松1102</td></tr><tr><td>三节</td><td>虚构历史课程 1-16周 测试教师 松1101</td><td></td><td></td><td></td><td></td><td></td><td></td></tr></table>"
+}

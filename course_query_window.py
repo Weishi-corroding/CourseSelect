@@ -16,15 +16,15 @@ import time
 
 from PyQt5.QtWidgets import (
     QApplication, QMainWindow, QWidget, QVBoxLayout, QHBoxLayout,
-    QLabel, QLineEdit, QPushButton, QComboBox, QCheckBox,
-    QTableView, QHeaderView, QFrame,
+    QLabel, QLineEdit, QPushButton, QComboBox, QCheckBox, QSpinBox,
+    QTreeView, QHeaderView, QFrame,
     QSizePolicy, QStatusBar, QAbstractItemView, QGroupBox,
     QGridLayout, QMessageBox, QFileDialog, QSplitter,
     QInputDialog, QAction, QDialog, QProgressBar, QTextEdit,
 )
 from PyQt5.QtGui import QFont, QColor, QBrush, QCursor
 from PyQt5.QtCore import Qt, QSize, pyqtSignal, QTimer
-from course_table_model import CourseTableModel
+from course_table_model import CourseTreeModel
 from ui_components import workspace_style, InterruptibleThread
 from functools import lru_cache
 
@@ -32,7 +32,7 @@ from functools import lru_cache
 from course_fetcher import (
     fetch_course_list, fetch_course_timetable, load_cookies_dict,
     cleanup_fetch_session, _parse_timetable_html, SessionExpired,
-    load_existing_courses, merge_courses, save_json,
+    load_existing_courses, merge_courses, save_json, normalize_course_snapshot,
 )
 # 自动重新登录依赖
 from course_service import get_cookies, load_accounts, save_cookies_dict
@@ -219,9 +219,8 @@ class FetchCoursesThread(InterruptibleThread):
             # 保存到默认文件
             output_path = "courses_full.json"
             if self.course_codes is not None:
-                # 指定课程抓取只刷新这几门，其余课程必须原样保留，
-                # 不能拿子集覆盖整个数据文件。
-                existing = load_existing_courses(output_path)
+                # 指定课程抓取只刷新这几门，同一学期的其余课程原样保留。
+                existing = load_existing_courses(output_path, term_id=self.term_id)
                 if existing:
                     output["courses"] = merge_courses(existing, results)
                     output["meta"]["total_courses"] = len(output["courses"])
@@ -244,15 +243,13 @@ class FetchCoursesThread(InterruptibleThread):
             cleanup_fetch_session()
 
     def _build_ctt_map(self):
-        """从现有的 courses_full.json 构建 cttId → kcbh 映射"""
+        """仅从当前学期的 courses_full.json 构建 cttId → kcbh 映射。"""
         path = "courses_full.json"
         if not os.path.exists(path):
             return {}
         try:
-            with open(path, "r", encoding="utf-8") as f:
-                data = json.load(f)
             mapping = {}
-            for course in data.get("courses", []):
+            for course in load_existing_courses(path, term_id=self.term_id) or []:
                 kcbh = course.get("kcbh", "")
                 tt = course.get("timetable")
                 if not tt:
@@ -528,17 +525,24 @@ DAY_OPTIONS = ["全部", "周一", "周二", "周三", "周四", "周五", "周�
 # ── 数据辅助函数 ──────────────────────────────────────────────────
 def load_courses(filepath):
     with open(filepath, "r", encoding="utf-8") as f:
-        return json.load(f)
+        return normalize_course_snapshot(json.load(f))
 
 
 @lru_cache(maxsize=2048)
 def parse_time_slot(text):
-    """解析 "周五.5.6.7节" → (day=5, periods=[5,6,7])"""
-    m = re.match(r"周([一二三四五六日])\.([\d.]+)节", text.strip())
+    """解析星期、离散节次及连续范围，保留节次间的空档。"""
+    m = re.search(r"(?:周|星期)([一二三四五六日天])\s*[.．:：、\s]\s*([\d.．、,，\s-]+)节", text.strip())
     if not m:
         return None, []
-    day = DAY_MAP.get(m.group(1))
-    periods = [int(x) for x in m.group(2).split(".")]
+    day = DAY_MAP.get(m.group(1).replace("天", "日"))
+    periods = []
+    for part in filter(None, re.split(r"[.．、,，\s]+", m.group(2))):
+        bounds = part.split("-")
+        start, end = int(bounds[0]), int(bounds[-1])
+        if not 1 <= start <= end <= 13:
+            return None, []
+        periods.extend(range(start, end + 1))
+    periods = list(dict.fromkeys(periods))
     return day, periods
 
 
@@ -598,7 +602,7 @@ def class_campus(cls):
 # ── 查询引擎 ──────────────────────────────────────────────────────
 class CourseQueryEngine:
     def __init__(self, data):
-        self.courses = data.get("courses", [])
+        self.courses = normalize_course_snapshot(data).get("courses", [])
         self._selection_scopes_ready = False
 
     def _ensure_selection_scopes(self):
@@ -668,6 +672,7 @@ class CourseQueryEngine:
 
             for cls in classes:
                 apply_cnt = cls.get("applyCnt", 0)
+                enroll_cnt = cls.get("enrollCnt", 0)
                 max_cnt = cls.get("maxCnt", 0)
 
                 # 教师姓名部分匹配（班级粒度，不区分大小写）
@@ -677,7 +682,7 @@ class CourseQueryEngine:
                         continue
 
                 # 未录满筛选
-                if only_available and apply_cnt >= max_cnt:
+                if only_available and enroll_cnt >= max_cnt:
                     continue
 
                 # 解析调度信息
@@ -687,18 +692,13 @@ class CourseQueryEngine:
 
                 # 时间筛选：只要该班级任一 schedule 匹配即保留
                 if day_filter > 0 or period_filter > 0:
-                    # 校区筛选（班级级别，优先 suggested_major 字段）
-                    cls_campus = class_campus(cls)
-                    if campus and cls_campus and cls_campus != campus:
-                        continue
-
                     matched = False
                     for sch in schedules:
                         day, periods = parse_time_slot(sch.get("time_slot", ""))
                         campus_sch = detect_campus(sch.get("classroom", ""), selection_scope)
 
                         # 校区筛选（从 schedule 的教室判断）
-                        if campus and campus_sch != campus:
+                        if campus and campus_sch != ("" if campus == "unknown" else campus):
                             continue
 
                         # 星期匹配
@@ -720,8 +720,8 @@ class CourseQueryEngine:
                 else:
                     # 校区筛选（无时间筛选时，班级级别优先 suggested_major 字段）
                     if campus:
-                        cls_campus = class_campus(cls)
-                        if cls_campus != campus:
+                        campuses = [detect_campus(sch.get("classroom", ""), selection_scope) for sch in schedules] or [detect_campus("", selection_scope)]
+                        if ("" if campus == "unknown" else campus) not in campuses:
                             continue
 
                 # 构建显示用时间字符串
@@ -739,7 +739,7 @@ class CourseQueryEngine:
                     "classNo": cls.get("classNo", ""),
                     "cttId": cls.get("cttId", ""),
                     "maxCnt": max_cnt,
-                    "enrollCnt": cls.get("enrollCnt", 0),
+                    "enrollCnt": enroll_cnt,
                     "applyCnt": apply_cnt,
                     "teacher": cls.get("teacher_name", ""),
                     "schedule": time_str,
@@ -764,6 +764,10 @@ class CourseQueryUI(QWidget):
         self.embedded = embedded
         self.cookie_provider = cookie_provider
         self.course_add_callback = course_add_callback
+        self._query_groups = []
+        self._query_results = []
+        self._query_page = 1
+        self._expanded_codes = set()
 
         self.setObjectName("CourseQueryPanel")
         self.setWindowTitle("📖 开课数据查询工具")
@@ -794,6 +798,14 @@ class CourseQueryUI(QWidget):
         self.load_button = QPushButton("导入数据")
         self.load_button.clicked.connect(self._do_load)
         action_layout.addWidget(self.load_button)
+        action_layout.addWidget(QLabel("学期编号:"))
+        self.term_input = QSpinBox()
+        self.term_input.setButtonSymbols(QSpinBox.NoButtons)
+        self.term_input.setRange(1, 2147483647)
+        self.term_input.setValue(89)
+        self.term_input.setMinimumWidth(95)
+        self.term_input.setToolTip("教务系统的 termId，用于全部抓取和指定课程抓取")
+        action_layout.addWidget(self.term_input)
         self.fetch_all_button = QPushButton("重新抓取全部")
         self.fetch_all_button.clicked.connect(self._do_fetch_all)
         action_layout.addWidget(self.fetch_all_button)
@@ -853,7 +865,7 @@ class CourseQueryUI(QWidget):
 
         filter_layout.addWidget(QLabel("开课校区:"), 1, 4)
         self.campus_combo = QComboBox()
-        self.campus_combo.addItems(["全部", "松江", "延安路"])
+        self.campus_combo.addItems(["全部", "松江", "延安路", "校区未提供"])
         self.campus_combo.setFont(QFont("Microsoft YaHei UI", 11))
         self.campus_combo.setMinimumHeight(34)
         filter_layout.addWidget(self.campus_combo, 1, 5)
@@ -900,38 +912,55 @@ class CourseQueryUI(QWidget):
         main_layout.addWidget(self.count_label)
 
         # ── 结果表格 ──
-        self.table = QTableView()
-        self.table_model = CourseTableModel(self)
+        self.table = QTreeView()
+        self.table_model = CourseTreeModel(self)
         self.table.setModel(self.table_model)
         self.table.setWordWrap(False)
-        self.table.setShowGrid(False)
-        self.table.verticalHeader().setVisible(False)
-        self.table.verticalHeader().setDefaultSectionSize(38)
-        self.table.verticalHeader().setSectionResizeMode(QHeaderView.Fixed)
+        self.table.setUniformRowHeights(True)
+        self.table.setExpandsOnDoubleClick(False)
         self.table.setFont(QFont("Microsoft YaHei UI", 10))
         self.table.setAlternatingRowColors(True)
         self.table.setSelectionBehavior(QAbstractItemView.SelectRows)
         self.table.setSelectionMode(QAbstractItemView.ExtendedSelection)
         self.table.setEditTriggers(QAbstractItemView.NoEditTriggers)
-        self.table.setSortingEnabled(True)
-        self.table.doubleClicked.connect(lambda _index: self._add_selected_course())
+        self.table.clicked.connect(self._on_course_clicked)
+        self.table.doubleClicked.connect(lambda index: self._add_selected_course() if self.table_model.section_at(index) else None)
+        self.table.expanded.connect(lambda index: self._expanded_codes.add(self.table_model.course_code(index)))
+        self.table.collapsed.connect(lambda index: self._expanded_codes.discard(self.table_model.course_code(index)))
 
         headers = [
-            ("课程代码", 100), ("课程编号", 70), ("课程名称", 200), ("学分", 50),
-            ("班级", 55), ("容量", 65),
-            ("已申请", 55), ("已录取", 55), ("余量", 55),
-            ("教师", 100), ("校区", 60), ("上课时间", 350),
+            ("课程 / 班级", 300), ("课程代码", 90), ("教学班课程编号", 120), ("教师", 90),
+            ("学分", 50), ("开课学院", 130), ("校区", 70), ("已录 / 容量", 100), ("余量", 60), ("上课安排", 350),
         ]
-        self.header = self.table.horizontalHeader()
+        self.header = self.table.header()
         for i, (_, w) in enumerate(headers):
             self.header.setSectionResizeMode(i, QHeaderView.Interactive)
             self.table.setColumnWidth(i, w)
         # 上课时间列可伸缩
-        self.header.setSectionResizeMode(11, QHeaderView.Stretch)
+        self.header.setSectionResizeMode(9, QHeaderView.Stretch)
 
-        self.table.sortByColumn(0, Qt.AscendingOrder)
         self.table.setMinimumHeight(300)
         main_layout.addWidget(self.table, 1)
+
+        pager = QHBoxLayout()
+        self.page_label = QLabel()
+        pager.addWidget(self.page_label, 1)
+        self.sort_combo = QComboBox()
+        self.sort_combo.addItems(["课程代码", "课程名称", "班级余量优先"])
+        self.sort_combo.currentIndexChanged.connect(self._sort_query_results)
+        pager.addWidget(self.sort_combo)
+        self.page_size_combo = QComboBox()
+        for size in (20, 50, 100):
+            self.page_size_combo.addItem(f"每页 {size} 门课程", size)
+        self.page_size_combo.currentIndexChanged.connect(self._sort_query_results)
+        pager.addWidget(self.page_size_combo)
+        self.previous_page = QPushButton("上一页")
+        self.previous_page.clicked.connect(lambda: self._change_query_page(-1))
+        pager.addWidget(self.previous_page)
+        self.next_page = QPushButton("下一页")
+        self.next_page.clicked.connect(lambda: self._change_query_page(1))
+        pager.addWidget(self.next_page)
+        main_layout.addLayout(pager)
 
     # ── 样式 ────────────────────────────────────────────────────
     def _apply_style(self):
@@ -974,7 +1003,7 @@ class CourseQueryUI(QWidget):
     def _do_fetch_all(self):
         """抓取全部课程"""
         skip_polite_wait = self._confirm_fetch_options(
-            "即将从教务系统重新抓取全部课程的详细开课信息。\n"
+            f"即将从教务系统重新抓取学期 {self.term_input.value()} 的全部课程详细开课信息。\n"
             "此过程需要较长时间，请确保网络连接正常。"
         )
         if skip_polite_wait is None:
@@ -995,7 +1024,7 @@ class CourseQueryUI(QWidget):
         if not codes:
             return
         skip_polite_wait = self._confirm_fetch_options(
-            f"即将抓取 {len(codes)} 门指定课程的详细信息：\n"
+            f"即将抓取学期 {self.term_input.value()} 的 {len(codes)} 门指定课程详细信息：\n"
             f"{'、'.join(codes[:10])}{'...' if len(codes) > 10 else ''}"
         )
         if skip_polite_wait is None:
@@ -1017,7 +1046,8 @@ class CourseQueryUI(QWidget):
 
         # 创建并启动线程
         self.fetch_thread = FetchCoursesThread(
-            cookie_str, course_codes=course_codes, skip_polite_wait=skip_polite_wait
+            cookie_str, course_codes=course_codes, term_id=self.term_input.value(),
+            skip_polite_wait=skip_polite_wait,
         )
 
         # 进度弹窗
@@ -1036,7 +1066,7 @@ class CourseQueryUI(QWidget):
         self.fetch_thread.finished.connect(self._fetch_stopped)
         self.fetch_thread.start()
         self.fetch_dialog.show()
-        self._show_status(f"正在抓取课程数据 · 账号：{user}")
+        self._show_status(f"正在抓取课程数据 · 学期：{self.fetch_thread.term_id} · 账号：{user}")
 
     def _fetch_stopped(self):
         self.fetch_thread.deleteLater()
@@ -1076,6 +1106,7 @@ class CourseQueryUI(QWidget):
         """切换抓取菜单的启用状态"""
         for button in self.fetch_buttons:
             button.setEnabled(enabled)
+        self.term_input.setEnabled(enabled)
 
     # ── 操作 ────────────────────────────────────────────────────
     def _do_load(self):
@@ -1090,6 +1121,9 @@ class CourseQueryUI(QWidget):
         try:
             self.data = load_courses(path)
             self.engine = CourseQueryEngine(self.data)
+            term_id = self.data.get("meta", {}).get("term_id")
+            if str(term_id).isdigit():
+                self.term_input.setValue(int(term_id))
             self._show_status(
                 f"已加载：{os.path.basename(path)} · {len(self.data.get('courses', []))} 门课程")
             self._do_query()
@@ -1110,7 +1144,7 @@ class CourseQueryUI(QWidget):
         name_keyword = self.name_input.text().strip()
         teacher_keyword = self.teacher_input.text().strip()
         campus_text = self.campus_combo.currentText()
-        campus = campus_text if campus_text != "全部" else ""
+        campus = "unknown" if campus_text == "校区未提供" else campus_text if campus_text != "全部" else ""
         only_avail = self.avail_check.isChecked()
 
         day_text = self.day_combo.currentText()
@@ -1144,41 +1178,84 @@ class CourseQueryUI(QWidget):
     def _add_selected_course(self):
         if self.course_add_callback is None:
             return
-        rows = sorted({index.row() for index in self.table.selectionModel().selectedRows()})
-        if not rows and self.table.currentIndex().isValid():
-            rows = [self.table.currentIndex().row()]
-        if not rows:
-            QMessageBox.information(self, "请选择课程", "请先在结果表格中选择一门课程。")
+        indexes = self.table.selectionModel().selectedRows()
+        if not indexes and self.table.currentIndex().isValid():
+            indexes = [self.table.currentIndex()]
+        sections = [self.table_model.section_at(index) for index in indexes]
+        sections = [section for section in sections if section]
+        if not sections:
+            QMessageBox.information(self, "请选择教学班", "请先展开课程，再选择要加入待选的具体教学班。")
             return
         added = 0
-        for row in rows:
-            course = self.table_model.rows[row]
+        seen = set()
+        for course in sections:
             course_id = str(course.get("cttId", "")).strip()
-            if course_id and self.course_add_callback(course_id):
+            if course_id and course_id not in seen and self.course_add_callback(course_id):
                 added += 1
+            seen.add(course_id)
         if added:
             self._show_status(f"已将 {added} 门课程加入待选计划")
 
     def _populate_table(self, results):
-        self.table_model.set_rows(results)
+        self._query_results = results
+        self._sort_query_results()
 
         # 统计
         total = len(results)
         total_cap = sum(r["maxCnt"] for r in results)
-        total_applied = sum(r["enrollCnt"] for r in results)  # 已申请
-        total_enrolled = sum(r["applyCnt"] for r in results)  # 已录取
-        avail = sum(1 for r in results if r["maxCnt"] - r["applyCnt"] > 0)
+        total_enrolled = sum(r["enrollCnt"] for r in results)
+        avail = sum(1 for r in results if r["maxCnt"] - r["enrollCnt"] > 0)
 
         prefix = self.code_input.text().strip()
         prefix_info = f" | 前缀: {prefix}" if prefix else ""
         rate_str = f"|  录取率: {total_enrolled / total_cap * 100:.1f}%" if total_cap > 0 else ""
         self.count_label.setText(
-            f"共查询到 {total} 条结果{prefix_info}  "
+            f"匹配 {len(self._query_groups)} 门课程 · {total} 个教学班{prefix_info}  "
             f"| 未录满: {avail}  |  容量: {total_cap}  "
-            f"| 已申请: {total_applied}  |  已录取: {total_enrolled}  {rate_str}"
+            f"| 已录取: {total_enrolled}  {rate_str}"
         )
 
         self._show_status(f"查询完成 · {total} 条结果 · {avail} 门可选")
+
+    def _on_course_clicked(self, index):
+        if self.table_model.course_code(index):
+            parent = index.sibling(index.row(), 0)
+            self.table.setExpanded(parent, not self.table.isExpanded(parent))
+
+    def _sort_query_results(self, *_args):
+        groups = {}
+        for row in self._query_results:
+            groups.setdefault(str(row["kcbh"]), []).append(row)
+        self._query_groups = list(groups.values())
+        mode = self.sort_combo.currentIndex()
+        def sort_key(sections):
+            first = sections[0]
+            if mode == 2:
+                return (-max(max(0, row["maxCnt"] - row["enrollCnt"]) for row in sections), str(first["kcbh"]))
+            return (str(first["kcmc"] if mode == 1 else first["kcbh"]), str(first["kcbh"]))
+        self._query_groups.sort(key=sort_key)
+        self._query_page = 1
+        self._render_query_page()
+
+    def _change_query_page(self, delta):
+        self._query_page += delta
+        self._render_query_page()
+
+    def _render_query_page(self):
+        size = self.page_size_combo.currentData() or 20
+        pages = max(1, (len(self._query_groups) + size - 1) // size)
+        self._query_page = max(1, min(self._query_page, pages))
+        start = (self._query_page - 1) * size
+        groups = self._query_groups[start:start + size]
+        totals = {str(course["kcbh"]): len((course.get("timetable") or {}).get("classes") or []) for course in self.engine.courses} if self.engine else {}
+        self.table_model.set_rows([row for group in groups for row in group], totals)
+        for i in range(self.table_model.rowCount()):
+            index = self.table_model.index(i, 0)
+            if self.table_model.course_code(index) in self._expanded_codes:
+                self.table.setExpanded(index, True)
+        self.page_label.setText(f"第 {self._query_page} / {pages} 页 · 共 {len(self._query_groups)} 门课程")
+        self.previous_page.setEnabled(self._query_page > 1)
+        self.next_page.setEnabled(self._query_page < pages)
 
 
 def main():

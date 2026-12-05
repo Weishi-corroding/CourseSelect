@@ -1,6 +1,7 @@
 # Local application data
 accounts.json
 cookies.json
+login.har
 courses.json
 delete_courses.json
 courses_full.json

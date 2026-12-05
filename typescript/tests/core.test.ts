@@ -23,10 +23,42 @@ async function environment() {
     async notify(value: unknown) { notices.push(value); } };
   const manager = new CourseSelectManager(host);
   await manager.dispatch('/login', { username: 'fixture-student', password: 'fixture-password' });
-  await manager.dispatch('/catalog'); await manager.dispatch('/sections', { courseCode: 'C001' }); await manager.dispatch('/plan', { cttId: '1002' });
+  await manager.dispatch('/catalog', { termId: 88 }); await manager.dispatch('/sections', { courseCode: 'C001' }); await manager.dispatch('/plan', { cttId: '1002' });
   return { manager, host, saved: () => saved, notices };
 }
 describe('CourseSelect portable core against the stateful Postman contract', () => {
+  it('keeps historical semester queries separate from current enrollment and restores the account-specific cache offline', async () => {
+    const { manager, host } = await environment();
+    await manager.dispatch('/login', { username: '202500001', password: 'fixture-password' });
+    await manager.dispatch('/selected');
+    const before = await manager.dispatch<CourseSelectView>('/state');
+    const result = await manager.dispatch<import('../src/types').SelectedSemesterView>('/selected/semester', { termId: 85 });
+    expect(result).toMatchObject({ termId: 85, readOnly: true, cached: false, timetable: { source: 'student-table' } });
+    expect(result.timetable.courses).toEqual(expect.arrayContaining([expect.objectContaining({ courseName: '虚构历史课程' })]));
+    const after = await manager.dispatch<CourseSelectView>('/state');
+    expect(after.accounts).toEqual(before.accounts);
+    expect(after.tasks).toEqual(before.tasks);
+    const fetch = vi.fn<typeof globalThis.fetch>(async () => { throw new Error('Offline history'); });
+    const restarted = new CourseSelectManager({ ...host, fetch });
+    const cached = await restarted.dispatch<import('../src/types').SelectedSemesterView>('/selected/semester', { termId: 85 });
+    expect(cached.cached).toBe(true);
+    expect(cached.timetable.courses).toEqual(result.timetable.courses);
+    expect(fetch).not.toHaveBeenCalled();
+  });
+  it('restores multiple semester catalogs and sections after restart without upstream requests', async () => {
+    const { manager, host } = await environment();
+    const fall = await manager.dispatch<CourseSelectView>('/state');
+    await manager.dispatch('/catalog', { termId: 89 });
+    const fetch = vi.fn<typeof globalThis.fetch>(async () => { throw new Error('Offline restart'); });
+    const restarted = new CourseSelectManager({ ...host, fetch });
+    const restored = await restarted.dispatch<CourseSelectView>('/catalog', { termId: 88 });
+    expect(restored.courses).toEqual(fall.courses);
+    expect(restored.sections).toEqual(fall.sections);
+    expect(restored.catalogInfo).toEqual(fall.catalogInfo);
+    expect((restored as any).semesterCatalogs).toBeUndefined();
+    await restarted.dispatch('/catalog', { termId: 89 });
+    expect(fetch).not.toHaveBeenCalled();
+  });
   it('reads saved timetables without rewriting the catalog and returns an isolated snapshot', async () => {
     const { manager, host } = await environment(); await manager.dispatch('/selected');
     const writes = vi.spyOn(host.storage, 'write');
@@ -126,7 +158,7 @@ describe('response and nested table parsers', () => {
   it('keeps unrecognized mutation responses uncertain', () => { expect(selectionResult({ renamedSuccess: true })).toBe('uncertain'); expect(selectionResult('true')).toBe('uncertain'); });
   it('takes only parent cells rather than nested schedule cells', () => {
     const html = '<table><tr><td>C001</td><td>课程</td><td>学院</td><td>1002</td><td>2</td><td>30</td><td>29</td><td>0</td><td>松江</td><td>教师</td><td><table><tr><td>1-16周</td><td>周一.1.2节</td><td>松1101</td></tr></table></td></tr></table>';
-    expect(parseSections(html, 'C001')[0]).toMatchObject({ capacity: 30, enrolled: 29, campus: '松江', schedule: [{ weeks: '1-16周', time: '周一.1.2节', classroom: '松1101' }] });
+    expect(parseSections(html, 'C001')[0]).toMatchObject({ capacity: 30, applied: 29, enrolled: 0, campus: '松江', schedule: [{ weeks: '1-16周', time: '周一.1.2节', classroom: '松1101' }] });
   });
   it.each(['http://jwgl.dhu.edu.cn/', 'https://jwgl.dhu.edu.cn.evil.test/', 'https://user:secret@cas.dhu.edu.cn/'])('blocks %s', url => { expect(() => officialUrl(url)).toThrow(); });
   it('recognizes only explicit success', () => { expect(selectionResult({ success: false, msg: 'true' })).toBe('rejected'); expect(selectionResult({ success: true, msg: 'F' })).toBe('captcha'); });

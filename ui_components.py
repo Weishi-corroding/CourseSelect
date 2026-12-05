@@ -82,8 +82,8 @@ def workspace_style(dark):
         QMenuBar::item {{ padding: 8px 14px; background: transparent; }}
         QMenu::item {{ padding: 8px 26px; }}
         QMenuBar::item:selected, QMenu::item:selected {{ background: {selected}; }}
-        QLineEdit, QTextEdit, QPlainTextEdit, QComboBox {{ background: {field}; border: 1px solid {border}; border-radius: 7px; padding: 8px; selection-background-color: {accent}; }}
-        QLineEdit:focus, QComboBox:focus, QPlainTextEdit:focus {{ border-color: {accent}; }}
+        QLineEdit, QTextEdit, QPlainTextEdit, QComboBox, QSpinBox {{ background: {field}; border: 1px solid {border}; border-radius: 7px; padding: 8px; selection-background-color: {accent}; }}
+        QLineEdit:focus, QComboBox:focus, QPlainTextEdit:focus, QSpinBox:focus {{ border-color: {accent}; }}
         QComboBox::drop-down {{ border: none; width: 24px; }}
         QComboBox QAbstractItemView {{ background: {surface}; color: {text}; selection-background-color: {selected}; selection-color: {text}; }}
         QPushButton {{ background: {surface}; border: 1px solid {border}; border-radius: 7px; padding: 9px 16px; font-weight: bold; }}

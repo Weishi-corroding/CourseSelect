@@ -1,0 +1,28 @@
+{
+  "success": true,
+  "tsCourses": {
+    "bigSortKinds": ["学科基础-必修课", "通识教育-必修课"],
+    "tsCredits": {"学科基础-必修课": 10, "通识教育-必修课": 4, "通识教育-必修课-体育类": 3},
+    "crScores": {
+      "C001": [["20252026a", 80, 2, 0], ["20252026a", 80, 2, 0]],
+      "C002": [["20262027a", null, 3, 0]],
+      "C003": [["20252026s", 0, 1, 0]],
+      "C004": [["20252026s", "免修", 1, 7]]
+    },
+    "scgMap": {},
+    "tsCourseMapNoCagegory": {
+      "学科基础-必修课": [{"courseCode": "C001", "courseName": "虚构基础课", "credit": 2, "yearTerm": "1A", "joinCredit": "是", "joinScorePoint": "否", "smallSort": "无", "categoryDesc": "", "courseDirection": ""}],
+      "通识教育-必修课": []
+    },
+    "tsCourseMapWidthCategory": {"通识教育-必修课": ["体育类"]},
+    "tsCategoryCourseMap": {"体育类": {"courses": [], "scores": 0, "scope": "通识教育-必修课"}},
+    "categorySCGMap": {"体育类": [{"courseCode": "C002", "courseName": "虚构体育课", "credit": 3, "yearTerm": "20262027a", "joinCredit": "是", "joinScorePoint": "否", "categoryDesc": ""}]},
+    "courseCategory": ["体育类", "公共艺术类"]
+  },
+  "otherScore": [{"ID": 1, "KCBH": "C005", "KCMC": "虚构额外课程", "XF": 3, "CJ": null, "SFJRJD": "是", "DIFFYEAR": 1, "TERM": "a"}],
+  "socialTestScore": [{"LX": "虚构社会考试", "CJ": "400", "KSSJ": "2026-06-01"}],
+  "creditReplacedSet": [],
+  "showDesc": 0,
+  "isArtMajor": false,
+  "futureField": {"preserved": true}
+}

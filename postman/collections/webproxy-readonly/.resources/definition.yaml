@@ -1,0 +1,3 @@
+$kind: collection
+name: WebProxy read-only academic verification
+description: Local live checks; webproxy_probe.py supplies a temporary session environment. No credentials or response bodies are stored in this collection.

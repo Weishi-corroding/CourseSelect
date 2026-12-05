@@ -47,6 +47,11 @@ export function teachingSlots(schedule: Schedule): TeachingSlot[] {
   return groups.map(group => ({ weekday, weeks, startMinute: BELLS[group[0]!-1]![0]!, endMinute: BELLS[group.at(-1)!-1]![1]! }));
 }
 export function timetableCourseKey(course: SelectedCourse) { return `${course.courseCode}:${course.cttId}:${course.classNo}`; }
+export function teachingPeriods(schedule: Schedule) {
+  return teachingSlots(schedule).flatMap(slot => BELLS.flatMap(([start, end], index) =>
+    start! >= slot.startMinute && end! <= slot.endMinute
+      ? [{ weekday: slot.weekday, period: index + 1, weeks: slot.weeks }] : []));
+}
 export function projectTimetable(timetable: SavedTimetable, now = Date.now()): TimetableCourse[] {
   if (!timetable.termId || !timetable.anchorMonday) throw new Error('请先保存本学期课表并设置学期周次。');
   validateSemester(timetable.anchorMonday, timetable.anchorWeek);

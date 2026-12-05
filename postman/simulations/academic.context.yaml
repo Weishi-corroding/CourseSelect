@@ -1,0 +1,22 @@
+evidence:
+  - On codex/webproxy-login, direct CAS/JW login and cookies were superseded by the WebProxy-only implementation; see webproxy.context.yaml and desktop/WEBPROXY.md for current transport and real read-only evidence. Earlier evidence below remains historical.
+  - Existing academic mock copied from D:/Code/XxtSign/app/postman/mocks/academic; no upstream project changed.
+  - initTSCourses POST form and response structure supplied by the user on 2026-12-01.
+  - Added fixture contains fictional identifiers, grades and requirements; no real Cookie or student record.
+  - StudentCourseTable/getData form supplied on 2026-12-04; official live response confirmed list holds unscheduled classes and content holds the rowspan timetable grid.
+  - Official seeselectedcourse.js confirmed initSelCourses uses no form fields and returns the current selection semester only.
+  - Postman status is unsupported by the installed CLI; organization resource search and Context Graph were skipped. Verification uses the existing local contract, supplied request and official page source.
+assumptions:
+  - This endpoint is a read-only query using the current account Cookie jar.
+  - scSemester is an academic year plus a/s; it is distinct from numeric termID.
+  - Score tuples retain all attempts and the unknown fourth field.
+  - Null scores and duplicate records do not establish earned credit or completion.
+  - Category subrequirements overlap parent requirements; do not sum them twice.
+  - Historical timetable reads are isolated from current enrollment reconciliation and use a per-account semester cache.
+unresolved:
+  - Exact semantics of the fourth score tuple field, scgMap and creditReplacedSet.
+  - Rules for substitutions, duplicate grades, passing textual grades and graduation completion.
+  - tsCategoryCourseMap.scores is zero in the supplied sample; it cannot establish category completion.
+validation:
+  - Run postman simulation run postman/simulations/academic.sim.yaml --port 4900 --no-history --output ndjson.
+  - Run desktop npm test and inspect simulation request events for initTSCourses.

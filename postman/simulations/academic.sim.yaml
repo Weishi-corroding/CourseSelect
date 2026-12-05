@@ -1,0 +1,7 @@
+simulation: courseselect-academic-local
+routing: path
+mocks:
+  - routeKey: academic
+    origin:
+      - webproxy.dhu.edu.cn
+    path: ../mocks/academic/config.yaml

@@ -1,1 +1,83 @@
 .course-select{color:var(--label,inherit)}.cs-heading,.cs-toolbar,.cs-account,.cs-actions{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}.cs-heading{margin:12px 0 24px}.cs-heading h2{margin:0 0 8px}.cs-heading p,.cs-list p,.cs-list small,.cs-login p{font-size:13px;color:var(--label-2);line-height:1.7}.course-select label{font-size:13px;display:grid;gap:8px}.course-select input:not([type=checkbox]),.course-select select{font:inherit;color:var(--label);background:var(--surface);border:1px solid var(--border);border-radius:10px;padding:11px;max-width:100%;min-width:0}.cs-login{display:grid;gap:14px;max-width:420px;padding:20px 0}.course-select .cs-checkbox{display:flex;align-items:center;gap:8px}.cs-account{margin:16px 0}.cs-tabs{display:flex;gap:8px;margin-bottom:20px;border-bottom:1px solid var(--border);padding-bottom:12px}.cs-tabs button{border:0;background:transparent;color:var(--label-2);padding:10px 16px;border-radius:10px;font:inherit;font-size:13px}.cs-tabs button[aria-current=page]{background:var(--fill);color:var(--label);font-weight:600}.cs-list{display:grid;gap:12px;margin-top:16px}.cs-list article{padding:18px;border:1px solid var(--border);border-radius:16px;background:var(--surface)}.cs-list h4{margin:0 0 8px}.cs-list small{display:block}.cs-actions{justify-content:flex-start;margin-top:14px}.cs-course-title{display:grid;text-align:left;gap:8px;background:none;border:0;color:inherit;font:inherit;cursor:pointer;width:100%;padding:0}.cs-course-title span{font-size:12px;color:var(--label-2)}.cs-section{margin-top:16px;padding-top:16px;border-top:1px solid var(--border)}.cs-filters{display:flex;gap:10px;flex-wrap:wrap;margin-top:18px}.cs-filters>input{flex:1 1 150px}.cs-notice{font-size:13px;padding:14px;border:1px solid var(--border);border-radius:12px;line-height:1.7}.cs-captcha{position:fixed;inset:20% 12px auto;margin:auto;max-width:420px;z-index:120;padding:24px;background:var(--surface);border:1px solid var(--border);border-radius:18px;display:grid;gap:14px}.cs-captcha img{max-width:100%;height:70px;object-fit:contain}@media(max-width:540px){.cs-tabs{gap:4px}.cs-tabs button{padding:10px 12px}.cs-list article{padding:14px}.cs-account select{max-width:220px}}
+
+.cs-pagination{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-top:20px;font-size:13px}.cs-section-id{font-family:ui-monospace,Consolas,monospace;font-weight:600;overflow-wrap:anywhere}.cs-course-title[aria-expanded=true] strong{color:var(--accent,var(--label))}
+.course-select .cs-semester-picker{display:flex;align-items:center;gap:10px;color:var(--label-2);font-size:12px}
+.course-select .cs-semester-value{display:flex;align-items:center;justify-content:center;min-width:102px;height:36px;padding:6px 13px;color:var(--label);background:var(--surface);border:1px solid var(--border);border-radius:8px;white-space:nowrap;font-variant-numeric:tabular-nums}
+.course-select .cs-semester-value:focus-visible{outline:2px solid var(--accent);outline-offset:3px}
+.course-select .cs-semester-arrows{display:grid;gap:2px}
+.course-select .cs-semester-arrows button{width:28px;height:20px;min-height:0;display:flex;align-items:center;justify-content:center;padding:0;border:1px solid var(--border);border-radius:4px;font-size:12px;line-height:1;background:var(--surface);color:var(--label)}
+.course-select .cs-semester-arrows button:disabled{opacity:.4}
+.course-select .cs-selected-displaybar{display:flex;align-items:center;justify-content:space-between;gap:14px;margin:18px 0 14px;color:var(--label-2);font-size:12px}
+.course-select .cs-view-switch{display:inline-flex;padding:3px;gap:3px;background:var(--fill);border:1px solid var(--border);border-radius:9px}
+.course-select .cs-view-switch button{min-width:68px;padding:6px 12px;border:1px solid transparent;background:transparent;color:var(--label-2);border-radius:6px;font-size:12px}
+.course-select .cs-view-switch button[aria-pressed=true]{color:var(--label);background:var(--surface);border-color:var(--border);box-shadow:0 1px 3px #00000008}
+.course-select .cs-calendar{min-width:0}
+.course-select .cs-calendar-toolbar{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:12px;margin:18px 0 8px}
+.course-select .cs-calendar-toolbar>div{display:grid;gap:6px}
+.course-select .cs-calendar-toolbar strong{font-size:15px;font-weight:600}
+.course-select .cs-calendar-toolbar>div>span{font-size:11px;color:var(--label-2)}
+.course-select .cs-calendar-toolbar label{display:flex;align-items:center;gap:9px;font-size:12px;color:var(--label-2)}
+.course-select .cs-calendar-toolbar select{height:34px;padding:5px 9px;border-radius:7px;min-width:112px;font-size:12px}
+.course-select .cs-calendar-hint{font-size:11px;color:var(--label-2);line-height:1.8;margin:10px 0 12px}
+.course-select .cs-calendar-scroll{width:100%;max-width:100%;max-height:76vh;overflow:auto;border:1px solid var(--border);border-radius:14px;background:var(--surface);isolation:isolate}
+.course-select .cs-calendar-scroll:focus-visible{outline:2px solid var(--accent);outline-offset:3px}
+.course-select .cs-calendar-board{--cs-slot-height:92px;--cs-time-width:52px;width:100%;min-width:1116px;background:radial-gradient(ellipse at 12% 18%,#dfeeff77,transparent 46%),radial-gradient(ellipse at 78% 50%,#f0e6f777,transparent 50%),var(--surface)}
+.course-select .cs-calendar-grid-header{display:grid;grid-template-columns:var(--cs-time-width) repeat(7,minmax(0,1fr));position:sticky;top:0;z-index:100;height:44px;background:var(--fill);border-bottom:1px solid var(--border)}
+.course-select .cs-calendar-grid-header>span{display:flex;align-items:center;justify-content:center;border-right:1px solid var(--border);color:var(--label-2);font-size:12px;font-weight:500;box-sizing:border-box}
+.course-select .cs-calendar-grid-header>span:first-child{position:sticky;left:0;z-index:110;background:var(--fill)}
+.course-select .cs-calendar-grid-header>span:last-child{border-right:0}
+.course-select .cs-calendar-grid-body{display:grid;grid-template-columns:var(--cs-time-width) repeat(7,minmax(0,1fr));height:calc(13 * var(--cs-slot-height));position:relative}
+.course-select .cs-calendar-time-axis{position:sticky;left:0;z-index:80;display:grid;grid-template-rows:repeat(13,var(--cs-slot-height));background:var(--surface);border-right:1px solid var(--border)}
+.course-select .cs-calendar-time-axis>div{height:var(--cs-slot-height);box-sizing:border-box;border-bottom:1px solid var(--border);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:5px}
+.course-select .cs-calendar-time-axis strong{font-size:15px;font-weight:500;font-variant-numeric:tabular-nums;color:var(--label)}
+.course-select .cs-calendar-time-axis small{font-size:9px;color:var(--label-2)}
+.course-select .cs-calendar-day-lane{position:relative;min-width:0;height:calc(13 * var(--cs-slot-height));border-right:1px solid var(--border);background:repeating-linear-gradient(to bottom,transparent 0,transparent calc(var(--cs-slot-height) - 1px),var(--border) calc(var(--cs-slot-height) - 1px),var(--border) var(--cs-slot-height))}
+.course-select .cs-calendar-day-lane:last-child{border-right:0}
+.course-select .cs-calendar-card{--glass-tint:rgba(177,210,249,.48);--lesson-edge:#7aa5d5;position:absolute;top:calc(var(--card-start) * var(--cs-slot-height));height:calc(var(--card-span) * var(--cs-slot-height));left:calc(var(--card-left) + 4px);width:calc(var(--card-width) - 8px);z-index:var(--card-layer);display:block;box-sizing:border-box;text-align:left;padding:12px 10px;margin:0;border:1px solid #ffffffb8;border-radius:13px;color:var(--label);background:linear-gradient(145deg,#ffffffa8,#ffffff18 60%,#ffffff38),var(--glass-tint);backdrop-filter:blur(18px) saturate(160%);-webkit-backdrop-filter:blur(18px) saturate(160%);box-shadow:inset 0 1px 1px #fffffff2,inset 0 -1px 2px #ffffff70,0 3px 10px #234c7b14;overflow:hidden;cursor:pointer;transition:left .18s ease,width .18s ease,box-shadow .18s ease,border-color .18s ease}
+.course-select .cs-calendar-card::before{content:'';position:absolute;inset:0;pointer-events:none;border-radius:inherit;background:radial-gradient(ellipse at 8% 0%,#ffffffbc,transparent 62%),linear-gradient(110deg,#ffffff44,transparent 22%,transparent 80%,#ffffff24);opacity:.65}
+.course-select .cs-calendar-card::after{content:'';position:absolute;inset:0;pointer-events:none;border-radius:inherit;box-shadow:inset 2px 0 2px #ffffff85,inset -1px 0 2px #ffffff38;border-left:2px solid var(--lesson-edge)}
+.course-select .cs-calendar-tone-1{--glass-tint:rgba(183,224,203,.48);--lesson-edge:#7eae96}
+.course-select .cs-calendar-tone-2{--glass-tint:rgba(210,194,236,.48);--lesson-edge:#aa91c5}
+.course-select .cs-calendar-tone-3{--glass-tint:rgba(234,212,180,.48);--lesson-edge:#bba17c}
+.course-select .cs-calendar-card.is-layered{box-shadow:inset 0 1px 1px #fffffff2,inset 0 -1px 2px #ffffff80,-5px 8px 18px -7px #172f5859,0 2px 6px #12294a24}
+.course-select .cs-calendar-card.is-conflict{border-color:#fff8;box-shadow:inset 0 1px 1px #fffffff2,inset 0 -1px 2px #ffffff80,-6px 11px 20px -7px #1e294b66,0 3px 7px #132c502b}
+.course-select .cs-calendar-card.is-active{z-index:40;left:4px;width:calc(100% - 8px);box-shadow:inset 0 1px 1px #fffffff2,0 12px 26px -6px #183b7040,0 2px 7px #183b7030}
+.course-select .cs-calendar-card:hover:not(:disabled),.course-select .cs-calendar-card:focus-visible{z-index:50;left:4px;width:calc(100% - 8px);border-color:#ffffffe8;background:linear-gradient(145deg,#ffffffc2,#ffffff28 65%),var(--glass-tint);box-shadow:inset 0 1px 2px #fff,0 14px 28px -7px #183b7055,0 2px 7px #183b7030}
+.course-select .cs-calendar-card:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
+.course-select .cs-calendar-card:active:not(:disabled){transform:none}
+.course-select .cs-calendar-card-content{position:relative;z-index:1;display:flex;flex-direction:column;align-items:flex-start;height:100%;gap:3px;overflow:hidden}
+.course-select .cs-calendar-card-title{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:3;overflow:hidden;font-size:12px;line-height:1.6;font-weight:600;letter-spacing:-.1px;margin:0 0 4px;overflow-wrap:anywhere;color:var(--label)}
+.course-select .cs-calendar-card-person,.course-select .cs-calendar-card-room{font-size:11px;line-height:1.5;color:var(--label-2);overflow-wrap:anywhere}
+.course-select .cs-calendar-weeks{display:block;font-size:10px;line-height:1.5;color:var(--label);margin:4px 0}
+.course-select .cs-calendar-card-meta,.course-select .cs-calendar-card-id{display:block;font-size:9px;line-height:1.65;color:var(--label-2);font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+.course-select .cs-calendar-conflict-mark{align-self:flex-end;padding:1px 5px;margin:0 0 2px;border:1px solid #cf965d44;border-radius:20px;background:#fff4e77a;color:#946332;font-size:9px;line-height:1.5}
+.course-select .cs-calendar-card.is-short{padding:7px 8px}
+.course-select .cs-calendar-card.is-short .cs-calendar-card-content{gap:1px}
+.course-select .cs-calendar-card.is-short .cs-calendar-card-title{-webkit-line-clamp:2;margin-bottom:1px;font-size:11px;line-height:1.35}
+.course-select .cs-calendar-card.is-short .cs-calendar-card-person,.course-select .cs-calendar-card.is-short .cs-calendar-card-room{font-size:10px;line-height:1.35}
+.course-select .cs-calendar-card.is-short .cs-calendar-weeks{font-size:9px;line-height:1.2;margin:2px 0 0}
+.course-select .cs-calendar-card.is-short .cs-calendar-card-meta,.course-select .cs-calendar-card.is-short .cs-calendar-card-id{display:none}
+.course-select .cs-calendar-card.is-short .cs-calendar-conflict-mark{position:absolute;right:0;top:0;font-size:8px;padding:0 3px}
+.course-select .cs-calendar-card.is-short.is-conflict .cs-calendar-card-title{padding-right:22px}
+.course-select .cs-calendar-details{display:flex;align-items:flex-start;justify-content:space-between;gap:12px;margin:16px 0;padding:15px 17px;border:1px solid var(--border);border-radius:10px;background:var(--hover,var(--surface))}
+.course-select .cs-calendar-details strong{font-size:13px;font-weight:600}
+.course-select .cs-calendar-details p,.course-select .cs-calendar-details small{display:block;font-size:11px;line-height:1.8;color:var(--label-2);margin:6px 0 0;overflow-wrap:anywhere}
+.course-select .cs-calendar-details>button{flex-shrink:0;font-size:11px;padding:3px 7px}
+.course-select .cs-calendar-unplaced{margin:22px 0 0;display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:10px}
+.course-select .cs-calendar-unplaced>h4{grid-column:1/-1;margin:0 0 3px;font-size:13px;font-weight:600}
+.course-select .cs-calendar-unplaced>h4>span{margin-left:6px;font-size:11px;color:var(--label-2)}
+.course-select .cs-calendar-unplaced article{padding:14px;border:1px solid var(--border);border-radius:8px;background:var(--hover,var(--surface));overflow-wrap:anywhere}
+.course-select .cs-calendar-unplaced article>strong{font-size:12px;font-weight:500}
+.course-select .cs-calendar-unplaced article>p,.course-select .cs-calendar-unplaced article>small{display:block;font-size:11px;color:var(--label-2);line-height:1.8;margin:6px 0 0}
+:root[data-theme=dark] .course-select .cs-calendar-board{background:radial-gradient(ellipse at 12% 18%,#31557b38,transparent 46%),radial-gradient(ellipse at 78% 50%,#593d6e24,transparent 50%),var(--surface)}
+:root[data-theme=dark] .course-select .cs-calendar-card{--glass-tint:rgba(60,91,128,.48);--lesson-edge:#8db7e5;border-color:#ffffff2b;background:linear-gradient(145deg,#ffffff16,#ffffff02 60%,#ffffff0c),var(--glass-tint);box-shadow:inset 0 1px 1px #ffffff44,inset 0 -1px 2px #ffffff0d,0 4px 12px #0004}
+:root[data-theme=dark] .course-select .cs-calendar-tone-1{--glass-tint:rgba(51,99,76,.48);--lesson-edge:#8abca1}
+:root[data-theme=dark] .course-select .cs-calendar-tone-2{--glass-tint:rgba(94,71,125,.48);--lesson-edge:#b59ed1}
+:root[data-theme=dark] .course-select .cs-calendar-tone-3{--glass-tint:rgba(111,88,58,.48);--lesson-edge:#c5ad87}
+:root[data-theme=dark] .course-select .cs-calendar-card::before{opacity:.13}
+:root[data-theme=dark] .course-select .cs-calendar-card::after{box-shadow:inset 2px 0 2px #ffffff24,inset -1px 0 2px #ffffff10}
+:root[data-theme=dark] .course-select .cs-calendar-card.is-layered,:root[data-theme=dark] .course-select .cs-calendar-card.is-conflict{box-shadow:inset 0 1px 1px #ffffff40,-6px 12px 22px -5px #0009,0 2px 8px #0006}
+:root[data-theme=dark] .course-select .cs-calendar-card:hover,:root[data-theme=dark] .course-select .cs-calendar-card:focus-visible,:root[data-theme=dark] .course-select .cs-calendar-card.is-active{background:linear-gradient(145deg,#ffffff24,#ffffff06 65%),var(--glass-tint);box-shadow:inset 0 1px 2px #ffffff60,0 14px 28px -6px #000b}
+:root[data-theme=dark] .course-select .cs-calendar-conflict-mark{background:#64462a80;border-color:#b785524d;color:#e3bc8b}
+@media(prefers-reduced-motion:reduce){.course-select .cs-calendar-card{transition:none}}
+@media(max-width:540px){.course-select .cs-calendar-scroll{max-height:70vh}.course-select .cs-calendar-unplaced{grid-template-columns:1fr}.course-select .cs-view-switch button{min-height:34px}}

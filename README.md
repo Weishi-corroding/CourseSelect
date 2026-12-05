@@ -1,10 +1,30 @@
 # CourseSelect
 
-东华大学选课辅助桌面工具，提供账号管理、课程查询、课程计划、选课监控、捡漏监控和升级课程等功能。
+东华大学课程查询与选课工具。桌面工作台现使用 React 前端 + Node.js TypeScript 后端，通过浏览器访问，与 Android 共享课程模块。
 
-最新 Windows 版本可在 [GitHub Releases](https://github.com/Weishi-corroding/CourseSelect/releases) 下载。
+## WebProxy 分支
 
-React + TypeScript 移植模块位于 [typescript/](typescript/README.md)，已接入 XxtSign Android 本地客户端；原 Windows 程序仍可独立使用。
+当前分支 `codex/webproxy-login` 仅通过 WebProxy 登录和发送教务请求，支持企业微信二次验证；直连 CAS/JW 登录及旧教务 Cookie 已移除。账号页提交密码后发送并输入企业微信验证码，门户与教务身份均校验成功后才建立会话。详见 [登录链路、接口和复测说明](desktop/WEBPROXY.md)。
+
+## TypeScript 前后端工作台
+
+源码和运行说明位于 [desktop/](desktop/README.md)，共享模块位于 [typescript/](typescript/README.md)。不再使用 Electron 或 EXE，前端通过 HTTP API 访问后端；需要 Node.js 22.12+。
+
+内置 termID 89、2027 春学期的 1643 门课程与 2997 个教学班。无需登录即可查询；点击课程展开本地教学班，不发送详情请求，筛选覆盖全部数据。班级显示教学班课程编号、教师、校区、课表、已录人数、容量与余量。已录人数是快照值，可登录教务后手动刷新。查询与分页不消耗服务器流量。
+
+多账号、自动重登、待选/待退、并发抢课、多候选捡漏与升级、定时、验证码、PushPlus、日志、主题及课程抓取均保留，见 [功能对照](desktop/PARITY.md)。账号与会话由后端加密保存，旧配置通过浏览器选择并上传到本机后端。加入计划不会自动提交；关闭网页后任务继续运行，停止后端才会停止任务，未知结果保留账本并要求回查。
+
+```powershell
+cd typescript
+npm ci
+cd ..\desktop
+npm ci
+npm run dev
+```
+
+## 旧 Python 客户端（保留历史源码）
+
+以下为旧 Python 程序的历史功能和源码运行资料；当前工作台使用上面的 TypeScript 前后端流程。
 
 ## 功能
 
@@ -17,11 +37,11 @@ React + TypeScript 移植模块位于 [typescript/](typescript/README.md)，已�
   支持捡漏模式：监控待选课程的目标班级，在出现空位时尝试选课。
 - 支持升级模式：可设置多个备选班级，任一班级出现空位即可尝试升级。
 - 登录态失效时自动重新登录：请求被跳回统一登录页即判定 Cookie 过期，
-  用 `accounts.json` 中的账号密码自动更新 Cookie 并继续监控，无需手动干预。
+  使用已保存密码尝试 WebProxy 重登；学校要求企业微信验证码时需手动完成验证。
 
-## Windows 直接使用
+## 旧 Python 使用说明（历史）
 
-从 [Releases](https://github.com/Weishi-corroding/CourseSelect/releases) 下载 `CourseSelect-*-windows-x64.exe`，双击启动即可。
+旧版本曾通过 EXE 分发；当前已停止该构建方式，使用前文的 TypeScript 前后端工作台。
 
 首次使用前，依次完成：
 
@@ -50,6 +70,12 @@ python course_fetcher.py
 ## 课程查询
 
 课程查询页会读取 `courses_full.json`。可直接在界面内点击获取课程，或运行 `course_fetcher.py` 生成数据文件。
+
+查询结果按课程分组，每页 20/50/100 门课程，点击课程展开具体教学班。班级列直接显示教学班课程编号 `cttId`、教师、校区、课表、已录/容量和余量；选择具体班级后可加入待选，选择课程父行不会误加入整门课。待选列表显示课程名称、教师和课程编号。教师、校区、星期、节次和余量条件在班级层面组合筛选，分页不会拆开同一课程的班级。
+
+人数按官方 HTML“容量、申请、已录”顺序解析；Python 新文件标记 `count_schema=2`，`applyCnt` 表示申请、`enrollCnt` 表示已录。旧文件加载时优先按原始 HTML 校正，没有原始 HTML 的旧格式按历史列映射升级一次，避免重复交换。界面隐藏申请人数，不再通过旧反向字段计算余量。界面新建查询默认学期为 89，加载其他学期文件后会自动切换至对应学期。
+
+抓取前可在课程查询页顶部修改“学期编号”（教务系统的 `termId`，界面默认 89，命令行可通过 `--term 89` 指定）。“重新抓取全部”和“抓取指定课程”均使用该编号，抓取期间不可修改。指定课程仅与同一学期的本地数据合并；不同学期或未标明学期的旧数据不会混入本次结果。命令行可使用 `python course_fetcher.py --term 89` 指定学期。
 
 支持松江与延安路校区筛选。地点识别覆盖松江、大学生体育中心、刘翔体育场、学院楼、图文信息大楼、化工楼、复材大楼、综合实验楼、工程训练中心，以及延安路、1—4 教、逸夫楼、中南楼、中北楼、旭日楼、管理楼和 IECB 等地点。
 

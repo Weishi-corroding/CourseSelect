@@ -1,0 +1,44 @@
+$kind: http-request
+name: Read official semester catalog
+method: POST
+url: '{{jwBase}}/dhu/PublicQuery/getSelectCourseTermList'
+headers:
+  Cookie: '{{vpnCookie}}'
+  Origin: https://webproxy.dhu.edu.cn
+  Referer: '{{jwBase}}/dhu/PublicQuery/toPage'
+  X-Requested-With: XMLHttpRequest
+body:
+  type: urlencoded
+  content:
+    termId: '{{termId}}'
+    course: ''
+    courseScope: ''
+    orgCode: ''
+    sEcho: '1'
+    iColumns: '6'
+    sColumns: ''
+    iDisplayStart: '0'
+    iDisplayLength: '1'
+    mDataProp_0: kcmc
+    mDataProp_1: kcbh
+    mDataProp_2: xf
+    mDataProp_3: jxdg_url
+    mDataProp_4: jxrl_url
+    mDataProp_5: orgname
+scripts:
+  - type: afterResponse
+    language: text/javascript
+    code: |
+      pm.test('HTTP query succeeds', () => pm.response.to.have.status(200));
+      const data = pm.response.json();
+      pm.test('Official catalog response is recognized', () => {
+        pm.expect(data.success).to.equal(true);
+        pm.expect(data.aaData).to.be.an('array');
+      });
+      pm.test('Totals agree with returned records', () => {
+        pm.expect(Number(data.iTotalRecords)).to.be.at.least(data.aaData.length);
+        pm.expect(Number(data.iTotalDisplayRecords)).to.equal(Number(data.iTotalRecords));
+      });
+      pm.test('Semester availability matches the diagnostic case', () => {
+        pm.expect(data.aaData.length > 0).to.equal(String(pm.variables.get('expectCourses')) === 'true');
+      });
