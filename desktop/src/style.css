@@ -280,27 +280,11 @@ a {
   margin-top: auto;
   padding: 0 12px;
 }
-.connection {
-  display: flex;
-  align-items: center;
-  gap: 7px;
-  font-size: 12px;
-  color: var(--label-2);
-}
-.connection i,
 .semester-chip i {
   width: 5px;
   height: 5px;
   border-radius: 50%;
   background: var(--success);
-}
-.connection.offline i {
-  background: var(--muted);
-}
-.connection-detail {
-  margin-left: auto;
-  font-size: 12px;
-  color: var(--muted);
 }
 .sidebar-signature {
   display: flex;

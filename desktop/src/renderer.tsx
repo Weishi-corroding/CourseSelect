@@ -51,8 +51,7 @@ function App() {
     [menuOpen, setMenuOpen] = useState(false),
     [mobile, setMobile] = useState(
       () => window.matchMedia("(max-width: 760px)").matches,
-    ),
-    [connected, setConnected] = useState(false);
+    );
   const menuButton = useRef<HTMLButtonElement>(null);
   const onError = useCallback(
     (error: unknown) =>
@@ -108,13 +107,11 @@ function App() {
   const refresh = useCallback(async () => {
     const next = await request<DesktopView>("/state");
     setView(next);
-    setConnected(true);
     document.documentElement.dataset.theme = next.settings.theme;
   }, []);
   useEffect(() => {
     const update = () =>
       void refresh().catch((error) => {
-        setConnected(false);
         onError(error);
       });
     update();
@@ -245,13 +242,6 @@ function App() {
           <span>一门课，更多可能。</span>
         </div>
         <div className="sidebar-bottom">
-          <div className={"connection" + (!connected ? " offline" : "")}>
-            <i />
-            <span>
-              {connected ? "后端已连接" : view ? "连接已中断" : "正在连接"}
-            </span>
-            <span className="connection-detail">本机</span>
-          </div>
           <div className="sidebar-signature">
             <span>东华大学 · 教务工作台</span>
             <span>01 / CS</span>
