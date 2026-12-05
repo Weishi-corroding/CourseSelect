@@ -1,5 +1,9 @@
 # course.wishsite.xyz
 
+2026-12-05 已发布：CourseSelect 提交 `f8200ba`，版本目录 `/opt/courseselect/releases/20261205-202430-f8200ba`；CAS 网关代码提交 `c9355f0`，版本目录 `/opt/xxtsign/releases/20261205-202430-c9355f0`。备份目录 `/opt/courseselect/backups/20261205-202430` 保留旧应用指针、Nginx、CAS 环境和服务器持久数据。
+
+验收完成：两端 TypeScript 检查及生产构建通过；新增两个认证与隔离专项检查通过。服务器隔离环境使用虚构账号完成登录、回跳、受保护前端与课程读取、统一退出，确认 1643 门课程、2997 个教学班。公网验证课程根页面 303 到 CAS、未登录业务接口 401 CAS_REQUIRED、旧 `/course` 及其资源 410，健康检查及主站、笔记、签到服务正常。未上传本机私有运行数据，也未执行学校选课或退课请求。
+
 部署来源为 `codex/webproxy-login`，React 前端与 TypeScript 后端分别构建、运行，不生成 EXE。原主站 `/course` 页面停用并返回 410。
 
 入口通过现有 Wishsite CAS：Nginx 将整个课程域名转发给 CAS 服务，CAS 校验应用会话后通过回环 HTTP 转发到 CourseSelect。页面和静态资源均要求登录；仅 `GET/HEAD /api/health` 公开。会话过期时接口返回 `401 CAS_REQUIRED`，前端重新进入 `/auth/login`。学校教务系统继续使用 WebProxy 登录和企业微信验证。
