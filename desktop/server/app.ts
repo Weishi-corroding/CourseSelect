@@ -47,6 +47,7 @@ export interface ServiceOptions {
   runtime?: DesktopRuntime;
   publicOrigin?: string;
   gatewayKey?: string;
+  policyUrl?: string;
 }
 
 export async function createBackend(options: ServiceOptions) {
@@ -58,7 +59,17 @@ export async function createBackend(options: ServiceOptions) {
   if (publicOrigin && (new URL(publicOrigin).origin !== publicOrigin || new URL(publicOrigin).protocol !== 'https:' || !/^[a-f0-9]{64}$/.test(options.gatewayKey || ''))) throw new Error('部署域名及 CAS 网关配置无效，拒绝公开运行。');
   if (!publicOrigin && options.gatewayKey) throw new Error('CAS 网关必须配置公开域名。');
   if (publicOrigin && options.dev) throw new Error('公开部署必须使用生产前端。');
-  const pool = createRuntimePool(directory, !!publicOrigin, options.runtime);
+  const policyUrl = options.policyUrl;
+  if (publicOrigin && !policyUrl) throw new Error('公开部署必须配置 CAS 后台权限检查地址。');
+  if (policyUrl) {
+    const target = new URL(policyUrl);
+    if ((target.protocol !== 'http:' || target.hostname !== '127.0.0.1' || !target.port) || target.pathname !== '/internal/cas/access' || target.search || target.hash || target.username || target.password) throw new Error('CAS 权限检查必须使用受保护的本机端点。');
+  }
+  const authorize = policyUrl ? async (id:string) => {
+    const response = await fetch(policyUrl+'/'+id,{headers:{'x-course-gateway':options.gatewayKey!},redirect:'error',signal:AbortSignal.timeout(3000)});
+    return response.ok && (await response.json()).allowed === true;
+  } : undefined;
+  const pool = createRuntimePool(directory, !!publicOrigin, options.runtime, authorize);
   await pool.initialize();
   const runtime = pool.local.runtime;
   const csrf = randomBytes(32).toString("hex");
@@ -96,6 +107,7 @@ export async function createBackend(options: ServiceOptions) {
   let port = options.port ?? 4320,
     timer: ReturnType<typeof setInterval> | undefined,
     ticking = false;
+  const policyChecks = new Map<object,number>();
   const origin = (host: string) => `http://${host}`;
   function protect(req: IncomingMessage) {
     const host = req.headers.host;
@@ -175,16 +187,19 @@ export async function createBackend(options: ServiceOptions) {
     protect(req);
     const url = new URL(req.url ?? "/", `http://127.0.0.1:${port}`);
     if (url.pathname === '/api/health' && ['GET', 'HEAD'].includes(req.method || '')) { await json(req, res, { ok: true, centralLogin: !!publicOrigin }); return; }
-    let username = '';
+    let username = '', ownerId = '';
     if (publicOrigin) {
       const key = String(req.headers['x-course-gateway'] ?? ''), principal = String(req.headers['x-course-principal'] ?? '');
       if (!/^[a-f0-9]{64}$/.test(key) || !timingSafeEqual(Buffer.from(key), Buffer.from(options.gatewayKey!)) || !/^[A-Za-z0-9_-]{1,512}$/.test(principal)) throw new HttpError(401, '请先通过统一登录进入课程工作台。');
+      ownerId = String(req.headers['x-course-owner'] ?? '');
+      if (!/^[a-f0-9]{64}$/.test(ownerId)) throw new HttpError(401, '统一登录账号标识无效。');
       username = Buffer.from(principal, 'base64url').toString('utf8');
       if (!username || username.length > 128 || Buffer.from(username).toString('base64url') !== principal) throw new HttpError(401, '统一登录身份无效。');
     }
-    const managed = await pool.get(username);
+    const managed = await pool.get(username,ownerId || undefined);
+    if (!await managed.permitted()) throw new HttpError(403,'统一账号已到期、停用或无课程权限，任务已停止。');
     const { runtime, storage, directory, notices } = managed;
-    const pageCsrf = publicOrigin ? createHmac('sha256', csrf).update(username).digest('hex') : csrf;
+    const pageCsrf = publicOrigin ? createHmac('sha256', csrf).update(ownerId).digest('hex') : csrf;
     if (url.pathname.startsWith("/api/")) {
       const path = url.pathname.slice(4);
       if (path === "/bootstrap" && req.method === "GET") {
@@ -365,7 +380,15 @@ export async function createBackend(options: ServiceOptions) {
       timer = setInterval(() => {
         if (ticking) return;
         ticking = true;
-        void Promise.all(pool.all().map(entry => entry.runtime.tick().catch(() => {})))
+        void Promise.all(pool.all().map(async entry => {
+          // Check once a second even when scheduled tasks are idle; every outbound
+          // HTTP request independently checks policy without a positive cache.
+          if (Date.now() - (policyChecks.get(entry) ?? 0) >= 1000) {
+            policyChecks.set(entry,Date.now());
+            if (!await entry.permitted()) return;
+          }
+          await entry.runtime.tick();
+        })).catch(() => {})
           .finally(() => {
             ticking = false;
           });

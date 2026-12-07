@@ -63,6 +63,7 @@ try {
     staticDirectory: process.env.COURSESELECT_STATIC_DIR,
     publicOrigin: process.env.COURSESELECT_PUBLIC_ORIGIN,
     gatewayKey: process.env.COURSESELECT_GATEWAY_KEY,
+    policyUrl: process.env.COURSESELECT_CAS_POLICY_URL,
   });
   console.log(`CourseSelect 前后端已启动：${await service.listen()}`);
   process.on("SIGINT", () => void shutdown());

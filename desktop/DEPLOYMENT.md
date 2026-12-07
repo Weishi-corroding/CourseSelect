@@ -19,3 +19,12 @@ CourseSelect 环境：`PORT=4330`、`COURSESELECT_PUBLIC_ORIGIN=https://course.w
 发布目录 `/opt/courseselect/releases/<版本>/` 包含 `desktop/server`、`desktop/shared`、`desktop/dist`、两个 package 文件及 `typescript/src`、两个 package 文件；服务器分别安装两个目录的生产依赖。systemd 使用独立 `courseselect` 用户从 `/opt/courseselect/current/desktop` 运行 `node --import tsx server/index.ts`，数据目录与程序目录分离。
 
 验证：`npm run check`、`npx vitest run tests/cas-deployment.test.ts`；CAS 仓库执行新增的 `tests/cas-course.test.ts`。用临时数据检查两个用户隔离、CSRF、身份伪造拦截、登录回跳、一次性票据和退出撤销。生产构建输出到临时发布目录；逐文件及整包 SHA-256 校验后上传。备份旧 CAS 环境、Nginx 配置、旧版本指针及服务器持久数据，先隔离预检，再原子切换两个应用的 current 指针，重启并检查健康；失败恢复旧版本和路由。发布包及 Git 不含环境密钥和真实账户。
+
+
+## 2026-12-07 账号有效期与应用授权
+
+公开部署新增必填 `COURSESELECT_CAS_POLICY_URL=http://127.0.0.1:4317/internal/cas/access`。CAS 网关剥离客户端 `X-Course-Owner` 并重新注入不可变用户 ID；课程后端以此隔离数据与 CSRF。历史用户 ID 兼容原用户名摘要目录，删除重建同名用户使用新 ID，不继承旧数据。
+
+每个上游 HTTP 请求（包含选退课、查询和通知）发送前向本机 CAS 检查课程权限，无正向缓存。每秒检查定时任务；账号过期、禁用、删除、撤权或检查服务不可用都会停止并持久化暂停全部任务、移除定时启动、停止抓取。恢复权限后保持暂停，用户手动启动。已发出的请求无法撤回，沿用原 pending/uncertain 处理避免自动重发。非公开本机运行继续支持独立使用。
+
+检查：`npm run check && npm run build`，`npx vitest run tests/cas-deployment.test.ts tests/cas-policy.test.ts tests/backend.test.ts tests/runtime.test.ts tests/api-client.test.ts`。涵盖网关伪造、用户隔离、策略拒绝/故障、持久暂停、同名重建隔离及发出网络请求前重新校验；虚构账号，没有执行真实选退课。

@@ -59,7 +59,8 @@ export function createApiClient(
       boot = undefined;
       csrf = "";
       etag = "";
-      throw new Error("后端会话已失效，请刷新页面后重试。");
+      const value = await response.clone().json().catch(() => ({}));
+      throw new Error(value.error?.message || (typeof value.error === "string" ? value.error : "后端会话已失效，请刷新页面后重试。"));
     }
     if (response.status !== 304 && !response.ok) {
       const value = await response.json().catch(() => ({}));
