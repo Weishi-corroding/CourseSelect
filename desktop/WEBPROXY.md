@@ -2,6 +2,14 @@
 
 `codex/webproxy-login` 分支仅使用 `https://webproxy.dhu.edu.cn` 访问学校认证和教务系统。没有直连 CAS/JW 的降级路径，也不接受旧 `JSESSIONID/newjwgl` 作为登录方式。PushPlus 通知保持其独立服务地址。
 
+## 生产服务器出口
+
+2026-12-07 确认学校 WebProxy 对公网服务器直连的 `/login` 和登录策略请求返回 HTTP 403“访问被拒绝”，发生在发送账号密码前；批量“更新登录态”将该异常统一记录为“登录失败，请检查密码或额外验证”，不能据此认定密码错误。
+
+生产 `courseselect.service` 现复用 Zhihu/XxtSign 的 SSH 出口：公网服务器 `127.0.0.1:18443` 经反向隧道连接 `10.1.10.12` 上的 CONNECT 代理，代理只额外允许精确的 `webproxy.dhu.edu.cn:443`，不开放直连学校 CAS/JW。`/etc/systemd/system/courseselect.service.d/egress.conf` 设置 `HTTP_PROXY`、`HTTPS_PROXY` 为 `http://127.0.0.1:18443`，并以 `NODE_USE_ENV_PROXY=1` 启用 Node.js 24 原生环境代理。`NO_PROXY=127.0.0.1,localhost,::1,www.pushplus.plus` 保证回环及 PushPlus 不走该代理。
+
+匿名检查保存在 `postman/collections/webproxy-connectivity/`：从同一出口运行 `postman collection run postman/collections/webproxy-connectivity --ignore-redirects --no-report-events`，2 个请求、5 项断言验证入口 302、登录策略 200 及有效 RSA 参数；不发送账号密码或验证码。该检查通过不代表用户已完成企业微信验证。变更后，使用服务器保存的凭据在隔离客户端实测已进入 `ACADEMIC_MFA_REQUIRED`，没有发送验证码或修改生产登录态。
+
 ## 从 login.har 得到的链路
 
 原始 HAR 保留在本机并已加入 `.gitignore`。以下使用 HAR 的零起始条目号，省略密码、验证码、票据、Cookie 值和个人资料。
