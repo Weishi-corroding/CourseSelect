@@ -28,3 +28,6 @@ CourseSelect 环境：`PORT=4330`、`COURSESELECT_PUBLIC_ORIGIN=https://course.w
 每个上游 HTTP 请求（包含选退课、查询和通知）发送前向本机 CAS 检查课程权限，无正向缓存。每秒检查定时任务；账号过期、禁用、删除、撤权或检查服务不可用都会停止并持久化暂停全部任务、移除定时启动、停止抓取。恢复权限后保持暂停，用户手动启动。已发出的请求无法撤回，沿用原 pending/uncertain 处理避免自动重发。非公开本机运行继续支持独立使用。
 
 检查：`npm run check && npm run build`，`npx vitest run tests/cas-deployment.test.ts tests/cas-policy.test.ts tests/backend.test.ts tests/runtime.test.ts tests/api-client.test.ts`。涵盖网关伪造、用户隔离、策略拒绝/故障、持久暂停、同名重建隔离及发出网络请求前重新校验；虚构账号，没有执行真实选退课。
+
+
+发布验收：2026-12-07 已部署 `532c3bd` 到 `/opt/courseselect/releases/20261207-211613-532c3bd`，配套 CAS 为 `28a8aa0`、目录 `/opt/xxtsign/releases/20261207-211541-28a8aa0`。联合备份 `/root/wishsite-admin-backup-20261207-211541-28a8aa0/`。虚构账号在服务器隔离预检完成课程登录回跳、策略鉴权、只读课程状态及退出撤销；线上真实管理员只读复测同样通过，未执行真实选退课。课程专项 48 项通过，两端生产构建通过；原账号、课程持久文件及 SSH 出口配置保留。服务启动、公开健康、未登录保护正常。
