@@ -72,3 +72,9 @@ npm run test:ui
 完整 `npm test` 还包含 WebProxy 登录和教务 HTTP 模拟集成用例，需先在本项目根目录运行 `postman simulation run postman/simulations/academic.sim.yaml --port 4900 --no-history --output ndjson`。模拟验证不代表真实选课权限；浏览器验收禁止访问真实上游。
 
 `clean-artifacts.ps1` 仅清理项目内预定的旧 Electron/PyInstaller 构建目录、前端生成目录和 smoke 日志，保留账号、课程、`.runtime` 和源码。支持 `-WhatIf` 预览。普通运行和测试不会重新生成 EXE，浏览器测试的构建输出放在系统临时目录。
+# 下载课程库 JSON
+
+课程数据库顶部的“下载 JSON”导出当前所选学期的完整课程缓存，不受搜索、筛选或分页影响，也不会额外抓取学校数据或请求服务器。文件名为 `courseselect-catalog-term-<学期编号>.json`，使用 UTF-8 和格式化 JSON。
+
+文件包含 `version`、`termId`、`catalogInfo`、`exportedAt`、`counts`、`courses` 和按课程代码分组的 `sections`。教学班字段包含课程编号、班序、教师、校区、容量、已申请人数、已录人数及周次、时间、教室；仅导出明确的课程字段，不包含账号、密码、Cookie、任务或日志。缺失或无效的人数字段为 `null`；缺失文本为空字符串。`counts.cachedCourses` 表示已缓存班级数据的课程数，未缓存的班级不会自动补抓。文件可通过现有课程库导入功能读取。
+

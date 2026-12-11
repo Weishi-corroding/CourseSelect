@@ -6,6 +6,7 @@ import { semesterName } from './semester';
 import SemesterPicker from './SemesterPicker';
 import SelectedTimetable from './SelectedTimetable';
 import WebProxyVerification from './WebProxyVerification';
+import { downloadCatalog } from './catalog-export';
 import './style.css';
 const empty: CourseSelectView = { accounts: [], currentAccount: '', termId: 89, courses: [], sections: {}, tasks: [], background: false };
 export interface CourseSelectPanelProps { request<T>(path: string, body?: Record<string, unknown>): Promise<T>; onError(error: unknown): void; onClearError?(): void; onCatalogChange?(): void; platform?: 'android' | 'desktop'; catalogInfo?: { termId: number; termName: string; recordedAt: string } }
@@ -47,6 +48,11 @@ export default function CourseSelectPanel({ request, onError, onClearError, onCa
     }
     catch (error) { onError(error); }
     finally { pending.current = false; setBusy(false); }
+  }
+  function exportCatalog() {
+    onClearError?.();
+    try { downloadCatalog(state, info); setNotice('已下载当前学期完整课程缓存（不受筛选和分页影响）；未缓存的班级不会重新抓取。'); }
+    catch (error) { onError(error); }
   }
   async function loadSelected(termId: number, reload = false) {
     if (!account || pending.current) return;
@@ -106,7 +112,7 @@ export default function CourseSelectPanel({ request, onError, onClearError, onCa
           {canEditSelection && <div className="cs-actions"><button className="secondary" disabled={busy || !course.cttId} onClick={() => { setOldCourse(course.cttId); setOldCourseTerm(selectedTermId); setTab('catalog'); setNotice(`已选择旧班级：${course.courseName}。在目标班级点击“换至此班级”。`); }}>作为换课旧班级</button>
             <button className="link-button" disabled={busy || !course.courseCode || !course.classNo} onClick={() => { if (window.confirm(`确认退掉 ${course.courseName} ${course.classNo}班？此操作会修改教务选课记录。`)) void action('/drop', { courseCode: course.courseCode, classNo: course.classNo, termId: selectedTermId, confirm: true }, '已确认退课并回读列表。'); }}>退课</button></div>}
         </article>)}</div>}</>}
-      {tab === 'catalog' && <><div className="cs-toolbar"><SemesterPicker termId={state.termId} disabled={busy} label="课程学期" onChange={termId => void action('/catalog', { termId })}/><button className="secondary" disabled={busy} onClick={() => void action('/catalog', { termId: state.termId, reload: true }, '当前学期课程已重新加载。')}>{busy ? '正在加载…' : '重新加载课程快照'}</button></div>
+      {tab === 'catalog' && <><div className="cs-toolbar"><SemesterPicker termId={state.termId} disabled={busy} label="课程学期" onChange={termId => void action('/catalog', { termId })}/><button className="secondary" disabled={busy} onClick={() => void action('/catalog', { termId: state.termId, reload: true }, '当前学期课程已重新加载。')}>{busy ? '正在加载…' : '重新加载课程快照'}</button>{platform === 'desktop' && <button className="secondary" disabled={busy || !state.courses.length} title="下载当前学期完整课程缓存，不受筛选或分页影响" onClick={exportCatalog}>下载 JSON</button>}</div>
         <p className="panel-note">{semesterName(state.termId)} · 快照时间 {info?.recordedAt || '未提供'}。已申请人数与已录人数均为快照数据；登录后可手动刷新班级。</p><div className="cs-filters"><input aria-label="课程代码或名称" placeholder="课程代码 / 名称" value={query} onChange={e => setQuery(e.target.value)}/><input aria-label="教师筛选" placeholder="教师姓名" value={teacher} onChange={e => setTeacher(e.target.value)}/><select aria-label="校区筛选" value={campus} onChange={e => setCampus(e.target.value)}><option value="">所有校区</option><option>松江</option><option>延安路</option><option value="unknown">校区未提供</option></select>
           <select aria-label="上课星期" value={day} onChange={e => setDay(Number(e.target.value))}><option value="0">全部星期</option>{['一','二','三','四','五','六','日'].map((name, index) => <option key={name} value={index + 1}>周{name}</option>)}</select>
           <select aria-label="上课节次" value={period} onChange={e => setPeriod(Number(e.target.value))}><option value="0">全部节次</option>{Array.from({ length: 13 }, (_, index) => <option key={index} value={index + 1}>第 {index + 1} 节</option>)}</select>
