@@ -1,0 +1,3 @@
+$kind: collection
+name: CourseSelect applications (local fixture only)
+description: Applications remain separate from enrolled courses. Run only against desktop/tests/applications.ts fixtures.

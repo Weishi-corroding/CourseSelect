@@ -8,6 +8,7 @@ const studentTable = require('./student-table.json');
 const read = async (key, fallback) => (await pm.state.get(`academic.${key}`)) ?? fallback;
 const write = (key, value) => pm.state.set(`academic.${key}`, value);
 const initial = () => [{ courseCode: 'C001', courseName: '虚构课程', classNo: 1, jxbdm: '1001', teachName: '测试教师', credit: 2, useWeek1: '1-16周', classTime1: '周一.1.2节', classRoom1: '松1101' }];
+const initialApplications = () => [{ ...initial()[0], courseCode: 'C002', courseName: '虚构申请课程', classNo: 3, jxbdm: '1003', teachName: '申请教师' }];
 const routing = 'DjPa!@#202211DhU';
 const proxy = host => {
  const c = createCipheriv('aes-128-cfb', Buffer.from(routing), Buffer.from(routing));
@@ -24,9 +25,9 @@ createServer(async (req, res) => {
  if (typeof body === 'string' || Buffer.isBuffer(body)) { try { body = JSON.parse(String(body)); } catch { body = Object.fromEntries(new URLSearchParams(String(body))); } }
  body ||= {};
  if (url.pathname === '/__control') {
-   if (body.reset) { await write('calls', {}); await write('selected', initial()); await write('mode', 'normal'); await write('lastPlan', null); await write('lastStudentTable', null); await write('lastSubmit', null); await write('username', '202500001'); await write('authenticated', true); await write('mfaVerified', false); await write('codeSent', false); }
+   if (body.reset) { await write('calls', {}); await write('selected', initial()); await write('applications', initialApplications()); await write('mode', 'normal'); await write('lastPlan', null); await write('lastStudentTable', null); await write('lastSubmit', null); await write('lastCancel', null); await write('username', '202500001'); await write('authenticated', true); await write('mfaVerified', false); await write('codeSent', false); }
    if (body.mode) await write('mode', body.mode);
-   return reply(200, { contract: 'dhu-academic-contract', calls: await read('calls', {}), selected: await read('selected', initial()), lastPlan: await read('lastPlan', null), lastStudentTable: await read('lastStudentTable', null), lastSubmit: await read('lastSubmit', null) });
+   return reply(200, { contract: 'dhu-academic-contract', calls: await read('calls', {}), selected: await read('selected', initial()), applications: await read('applications', initialApplications()), lastPlan: await read('lastPlan', null), lastStudentTable: await read('lastStudentTable', null), lastSubmit: await read('lastSubmit', null), lastCancel: await read('lastCancel', null) });
  }
  const calls = await read('calls', {}); calls[url.pathname] = (calls[url.pathname] || 0) + 1; await write('calls', calls);
  const mode = await read('mode', 'normal');
@@ -94,7 +95,9 @@ createServer(async (req, res) => {
    if (mode === 'plan-invalid-shape') return reply(200, { success: true, tsCourses: {} });
    return reply(200, teachingPlan);
  }
- if (url.pathname === '/dhu/selectcourse/initSelCourses') return reply(200, { success: true, selectedCourses: [{ courseCode: 'WISH-ONLY' }], enrollCourses: await read('selected', initial()), sct: { selectSemester: { id: 88 } } });
+ if (url.pathname === '/dhu/selectcourse/initSelCourses') return reply(200, { success: true,
+   ...(mode === 'applications-missing' ? {} : { selectedCourses: await read('applications', initialApplications()) }),
+   enrollCourses: mode === 'enrollment-empty' ? [] : await read('selected', initial()), sct: { selectSemester: { id: 88 } } });
  if (url.pathname === '/dhu/PublicQuery/getSelectCourseTermList') {
    const start = Number(body.iDisplayStart || 0), rows = [1, 2, 3].slice(start, start + 2).map(i => ({ kcbh: `C00${i}`, kcmc: `虚构课程${i}`, xf: 2, orgname: '虚构学院' }));
    return reply(200, { success: true, iTotalDisplayRecords: 3, aaData: mode === 'empty-page' && start > 0 ? [] : rows });
@@ -106,6 +109,7 @@ createServer(async (req, res) => {
    await write('lastSubmit', body);
    if (mode === 'slow-select') await new Promise(resolve => setTimeout(resolve, 400));
    if (mode === 'accepted-unconfirmed') return reply(200, { success: true });
+   if (mode === 'application-submit') { const applications = await read('applications', initialApplications()); applications.push({ ...initial()[0], jxbdm: body.cttId, classNo: 2 }); await write('applications', applications); return reply(200, { success: true }); }
    if (mode === 'captcha' && body.capCode !== 'fixture') return reply(200, { success: false, msg: 'F' });
    if (mode === 'false-with-true') return reply(200, { success: false, msg: 'not true' });
    if (mode === 'full') return reply(200, { success: false, msg: 'Full' });
@@ -116,6 +120,18 @@ createServer(async (req, res) => {
  }
  if (url.pathname === '/dhu/captcha/code') { res.writeHead(200, { 'Content-Type': 'image/png' }); return res.end(Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aL1sAAAAASUVORK5CYII=', 'base64')); }
  if (url.pathname === '/dhu/selectcourse/cancelSC') {
+   await write('lastCancel', body);
+   if (body.cancelType === '1') {
+     if (mode === 'application-drop-rejected') return reply(200, { success: false });
+     if (mode === 'application-drop-unconfirmed') return reply(200, { success: true });
+     if (mode === 'application-drop-unknown') return reply(503, 'unknown', 'text/plain');
+     if (mode === 'application-drop-slow') await new Promise(resolve => setTimeout(resolve, 400));
+     const applications = await read('applications', initialApplications());
+     await write('applications', applications.filter(c => !(c.courseCode === body.courseCode && String(c.classNo) === String(body.classNo))));
+     if (mode === 'application-drop-lost-response') return reply(503, 'unknown', 'text/plain');
+     return reply(200, { success: true });
+   }
+   if (body.cancelType !== '2') return reply(422, { success: false });
    if (mode === 'drop-unknown') return reply(503, 'unknown', 'text/plain');
    const selected = await read('selected', initial()); await write('selected', selected.filter(c => !(c.courseCode === body.courseCode && String(c.classNo) === String(body.classNo)))); return reply(200, { success: true });
  }

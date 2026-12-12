@@ -1,0 +1,21 @@
+$kind: http-request
+name: Read both enrollment and application lists
+order: 2000
+method: POST
+url: '{{base}}/api/applications'
+headers:
+  Content-Type: application/json
+  X-CSRF-Token: '{{csrf}}'
+body:
+  type: json
+  content: '{}'
+scripts:
+  - type: afterResponse
+    language: text/javascript
+    code: |
+      pm.test('query 200', () => pm.response.to.have.status(200));
+      const account = pm.response.json().accounts[0];
+      pm.test('enrolled list separate', () => pm.expect(account.selected.map(c => c.cttId)).to.eql(['1001']));
+      pm.test('applications parsed', () => pm.expect(account.applications.courses.map(c => c.cttId)).to.eql(['1003']));
+      pm.collectionVariables.set('accountId', account.id);
+      pm.collectionVariables.set('termId', account.applications.termId);

@@ -25,7 +25,7 @@ export function selectedRows(payload: unknown): Record<string, unknown>[] {
   if (!payload || typeof payload !== 'object') throw new Error('已选课程响应格式无法识别。');
   const data = payload as Record<string, unknown>;
   if (data.success === false || data.success === 'false') throw new Error('教务系统拒绝了查询，请检查当前登录状态。');
-  // enrollCourses is authoritative even when empty; selectedCourses is a preference list.
+  // enrollCourses is authoritative even when empty; selectedCourses contains applications, not enrollments.
   for (const key of ['enrollCourses', 'aaData', 'data', 'rows', 'result', 'courses', 'list', 'object']) {
     if (Array.isArray(data[key])) return data[key] as Record<string, unknown>[];
     if (data[key] && typeof data[key] === 'object') return selectedRows(data[key]);
@@ -39,6 +39,13 @@ export function parseSelected(payload: unknown): SelectedCourse[] {
     category: text(row.catetory ?? row.courseAttr ?? row.courseType ?? row.kcsx), className: text(row.className ?? row.teachingClass ?? row.bjmc),
     details: Object.fromEntries(Object.entries(row).filter(([key, value]) => key.length <= 100 && !/password|secret|token|cookie|authorization/i.test(key) && ['string', 'number', 'boolean'].includes(typeof value)).map(([key, value]) => [key, String(value).slice(0, 4000)])),
     schedule: [1, 2, 3, 4].flatMap(i => row[`classTime${i}`] || row[`useWeek${i}`] ? [{ weeks: text(row[`useWeek${i}`]), time: text(row[`classTime${i}`]), classroom: text(row[`classRoom${i}`]) }] : []) }));
+}
+export function parseApplications(payload: unknown): SelectedCourse[] | undefined {
+  if (!payload || typeof payload !== 'object' || Array.isArray(payload)) return undefined;
+  const data = payload as Record<string, unknown>;
+  if (!Object.hasOwn(data, 'selectedCourses')) return undefined;
+  if (!Array.isArray(data.selectedCourses)) throw new Error('已申请课程响应格式无法识别。');
+  return parseSelected(data.selectedCourses);
 }
 export function selectionResult(value: unknown): 'accepted' | 'captcha' | 'already' | 'rejected' | 'uncertain' {
   if (value === true) return 'accepted';

@@ -1,0 +1,20 @@
+$kind: http-request
+name: Withdraw application without dropping enrollment
+order: 3000
+method: POST
+url: '{{base}}/api/applications/withdraw'
+headers:
+  Content-Type: application/json
+  X-CSRF-Token: '{{csrf}}'
+body:
+  type: json
+  content: |-
+    {"accountId":"{{accountId}}","termId":{{termId}},"courseCode":"C002","classNo":"3","confirm":true}
+scripts:
+  - type: afterResponse
+    language: text/javascript
+    code: |
+      pm.test('withdraw 200', () => pm.response.to.have.status(200));
+      const account = pm.response.json().accounts[0];
+      pm.test('application removed after readback', () => pm.expect(account.applications.courses).to.eql([]));
+      pm.test('enrolled list unchanged', () => pm.expect(account.selected.map(c => c.cttId)).to.eql(['1001']));

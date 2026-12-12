@@ -2,6 +2,8 @@ import { CookieJar, type SerializedCookieJar } from "tough-cookie";
 import { AcademicClient, CourseSelectError } from "../../typescript/src/client";
 import { hasWebProxySession } from "../../typescript/src/webproxy";
 import { selectionResult } from "../../typescript/src/parser";
+import { rememberApplications, applicationView, withdrawApplication, type ApplicationDropLedger } from "../../typescript/src/applications";
+import type { ApplicationSnapshot } from "../../typescript/src/types";
 import { bundledCatalog, catalogMeta } from "../../typescript/src/snapshot";
 import { validateSemester } from "../../typescript/src/timetable";
 import { semesterName } from "../../typescript/src/semester";
@@ -33,6 +35,7 @@ interface Account {
   password?: string;
   cookies: SerializedCookieJar;
   selected: SelectedCourse[];
+  applications?: ApplicationSnapshot;
   expired?: boolean;
   timetable?: SavedTimetable;
   selectedSemesters?: Record<string, SavedTimetable>;
@@ -56,6 +59,7 @@ interface State {
   catalogRevision: string;
   tasks: DesktopTask[];
   drops: Record<string, "pending" | "done">;
+  applicationDrops?: ApplicationDropLedger;
   settings: Settings;
   logs: Log[];
 }
@@ -77,6 +81,8 @@ export const desktopRoutes = new Set([
   "/account",
   "/remove-account",
   "/selected",
+  "/applications",
+  "/applications/withdraw",
   "/selected/semester",
   "/teaching-plan",
   "/catalog",
@@ -264,6 +270,7 @@ export class DesktopRuntime {
         savedPassword: !!a.password,
         signedIn: !a.expired,
         selected: a.selected,
+        applications: applicationView(a, this.state.applicationDrops),
         timetable: a.timetable,
         loginChallenge: this.pendingLogins.get(a.id)?.challenge(),
       })),
@@ -454,9 +461,10 @@ export class DesktopRuntime {
   }
   private async selected(
     account: Account,
-    provided?: { courses: SelectedCourse[]; termId: number | null },
+    provided?: { courses: SelectedCourse[]; termId: number | null; applications?: SelectedCourse[] },
   ) {
     const result = provided ?? (await this.read(account, (c) => c.selected()));
+    rememberApplications(account, result, this.now(), this.state.applicationDrops ??= {});
     const old =
       result.termId === null
         ? account.timetable
@@ -508,6 +516,9 @@ export class DesktopRuntime {
         ) {
           task.state = "done";
           task.message = "已在已选课程中回读确认。";
+        } else if (task.mode !== "drop" && result.applications?.some(c => same(c, task.section))) {
+          task.state = "done";
+          task.message = "已在申请列表中回读确认，等待录取。";
         }
       }
     }
@@ -561,9 +572,11 @@ export class DesktopRuntime {
         task.state = "captcha";
         task.message = "需要人工输入图片验证码。";
       } else if (result === "accepted" || result === "already") {
-        const selected = await this.selected(account),
-          confirmed = selected.find((c) => same(c, task.section));
-        task.state = confirmed ? "done" : "uncertain";
+        const currentSelection = await this.read(account, c => c.selected());
+        const selected = await this.selected(account, currentSelection),
+          confirmed = selected.find((c) => same(c, task.section)),
+          applied = currentSelection.applications?.find(c => same(c, task.section));
+        task.state = confirmed || applied ? "done" : "uncertain";
         if (confirmed)
           Object.assign(task.section, {
             courseCode: confirmed.courseCode,
@@ -573,9 +586,9 @@ export class DesktopRuntime {
             schedule: confirmed.schedule,
           });
         task.message =
-          task.state === "done"
+          confirmed
             ? "选课成功，已回读确认。"
-            : "教务已接受，已选列表尚未确认，请刷新回查。";
+            : applied ? "选课申请已提交，等待录取。" : "教务已接受，已选及申请列表尚未确认，请刷新回查。";
       } else if (result === "uncertain") {
         task.state = "uncertain";
         task.message = "提交结果未知，请回查已选；不会自动重发。";
@@ -631,7 +644,7 @@ export class DesktopRuntime {
       await this.notice(
         task,
         task.state === "done"
-          ? "选课成功"
+          ? account.selected.some(c => same(c, task.section)) ? "选课成功" : "选课申请已提交"
           : task.state === "captcha"
             ? "选课需要验证码"
             : "选课结果待确认",
@@ -808,7 +821,7 @@ export class DesktopRuntime {
           (t) => t.groupedInto === task.id,
         )) {
           child.state = "done";
-          child.message = `同课程候选组已选入 ${task.section.cttId}，本候选不再提交。`;
+          child.message = account.selected.some(c => same(c, task.section)) ? `同课程候选组已选入 ${task.section.cttId}，本候选不再提交。` : `同课程候选组已提交 ${task.section.cttId} 的申请，等待录取，本候选不再提交。`;
         }
       await this.save();
     }
@@ -1009,6 +1022,8 @@ export class DesktopRuntime {
         account.cookies = new CookieJar().serializeSync()!;
         account.expired = true;
         account.selected = [];
+        delete account.applications;
+        for (const key of Object.keys(this.state.applicationDrops ?? {})) if (key.startsWith(account.id + ":")) delete this.state.applicationDrops![key];
         delete account.timetable;
         delete account.selectedSemesters;
         this.clients.delete(account.id);
@@ -1133,6 +1148,21 @@ export class DesktopRuntime {
       this.log(`${account.name}：已选课程已刷新。`);
       return;
     }
+    if (path === "/applications" || path === "/applications/withdraw") {
+      const refresh = async () => {
+        const result = await this.read(account, c => c.selected());
+        if (result.applications === undefined) throw new CourseSelectError("ACADEMIC_FORMAT", "教务响应未提供已申请课程，原缓存已保留。");
+        await this.selected(account, result);
+      };
+      if (path === "/applications") { await refresh(); return; }
+      if (this.progress.running || this.running.size || this.state.tasks.some(t => t.accountId === account.id && (active(t) || t.state === "pending")))
+        fail("请先等待请求结束或停止该账号的任务，再退选申请。");
+      await withdrawApplication(account, body, this.state.applicationDrops ??= {}, {
+        refresh, save: () => this.save(), submit: (code, classNo) => this.client(account).drop(code, classNo, "1"),
+      });
+      this.log(`${account.name}：退选申请已回查确认。`);
+      return;
+    }
     if (path === "/selected/semester") {
       const termId = Number(body.termId);
       if (!Number.isInteger(termId) || termId < 1 || termId > 10000)
@@ -1160,6 +1190,7 @@ export class DesktopRuntime {
       }
       if (body.reload === true) {
         const current = await this.read(account, (client) => client.selected());
+        rememberApplications(account, current, this.now(), this.state.applicationDrops ??= {});
         if (current.termId === termId) {
           await this.selected(account, current);
           return {
@@ -1289,6 +1320,7 @@ export class DesktopRuntime {
       if (this.progress.running || this.running.size || this.state.tasks.some(t => t.accountId === account.id && (active(t) || t.state === "pending")))
         fail("请等待当前请求完成或停止该账号的监控任务，再直接选课。");
       if (account.selected.some(c => same(c, section))) fail("已选该教学班，无需重复提交。");
+      if (account.applications?.courses.some(c => same(c, section))) fail("已申请该教学班，请在申请列表中查看，无需重复提交。");
       if (this.state.tasks.some(t => t.accountId === account.id && t.candidates.some(s => s.cttId === section.cttId || s.courseCode === section.courseCode) && ["pending", "uncertain", "captcha"].includes(t.state)))
         fail("该课程有待确认或待验证码的请求，请先处理已有记录。");
       let task = this.state.tasks.find(t => t.accountId === account.id && t.mode !== "drop" && t.mode !== "upgrade" && t.section.cttId === section.cttId && ["paused", "failed"].includes(t.state));

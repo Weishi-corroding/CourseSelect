@@ -1,6 +1,8 @@
 import { AcademicClient, CourseSelectError } from './client';
 import { hasWebProxySession } from './webproxy';
 import { selectionResult } from './parser';
+import { rememberApplications, applicationView, withdrawApplication, type ApplicationDropLedger } from './applications';
+import type { ApplicationSnapshot } from './types';
 import type { SerializedCookieJar } from 'tough-cookie';
 import type { AccountView, CourseSelectView, Host, Section, SelectedCourse, SelectionTask, SavedTimetable } from './types';
 import { validateSemester } from './timetable';
@@ -11,8 +13,8 @@ import { savedSelection, rememberSelection } from './selected-semesters';
 import { matchStudentCourses } from './student-table';
 import type { SelectedSemesterView } from './types';
 
-interface Account { id: string; username: string; password?: string; cookies: SerializedCookieJar; selected: SelectedCourse[]; expired?: boolean; timetable?: SavedTimetable; selectedSemesters?: Record<string, SavedTimetable> }
-interface State { version: 1; sectionFormat?: number; catalogRevision?: string; catalogInfo?: CourseSelectView['catalogInfo']; semesterCatalogs?: SemesterCatalogs; accounts: Account[]; currentAccount: string; termId: number; courses: CourseSelectView['courses']; sections: CourseSelectView['sections']; tasks: SelectionTask[]; drops: Record<string, 'pending' | 'done'> }
+interface Account { id: string; username: string; password?: string; cookies: SerializedCookieJar; selected: SelectedCourse[]; applications?: ApplicationSnapshot; expired?: boolean; timetable?: SavedTimetable; selectedSemesters?: Record<string, SavedTimetable> }
+interface State { version: 1; sectionFormat?: number; catalogRevision?: string; catalogInfo?: CourseSelectView['catalogInfo']; semesterCatalogs?: SemesterCatalogs; accounts: Account[]; currentAccount: string; termId: number; courses: CourseSelectView['courses']; sections: CourseSelectView['sections']; tasks: SelectionTask[]; drops: Record<string, 'pending' | 'done'>; applicationDrops?: ApplicationDropLedger }
 export class CourseSelectManager {
   private state?: State;
   private clients = new Map<string, AcademicClient>();
@@ -72,7 +74,7 @@ export class CourseSelectManager {
     }
   }
   private view(): CourseSelectView {
-    return { accounts: this.state!.accounts.map(a => ({ id: a.id, username: a.username, signedIn: !a.expired, savedPassword: !!a.password, selected: a.selected, timetable: a.timetable, loginChallenge: this.pendingLogins.get(a.id)?.challenge() })),
+    return { accounts: this.state!.accounts.map(a => ({ id: a.id, username: a.username, signedIn: !a.expired, savedPassword: !!a.password, selected: a.selected, applications: applicationView(a, this.state!.applicationDrops), timetable: a.timetable, loginChallenge: this.pendingLogins.get(a.id)?.challenge() })),
       currentAccount: this.state!.currentAccount, termId: this.state!.termId, catalogInfo: this.state!.catalogInfo?.termId === this.state!.termId ? this.state!.catalogInfo : { termId: this.state!.termId, termName: semesterName(this.state!.termId), recordedAt: this.state!.termId === catalogMeta.termId ? catalogMeta.recordedAt : '' }, courses: this.state!.courses, sections: this.state!.sections, tasks: this.state!.tasks, background: false };
   }
   private rememberCatalog() {
@@ -83,8 +85,8 @@ export class CourseSelectManager {
   private async notify(task: SelectionTask, title: string) {
     await this.host.notify({ id: `academic:${task.id}:${task.state}`, title, body: `${task.section.courseName} · ${task.section.classNo}班\n${task.message}`, route: '/school' }).catch(() => {});
   }
-  private async selected(account: Account, provided?: { courses: SelectedCourse[]; termId: number | null }) {
-    const result = provided ?? await this.read(account, client => client.selected()); account.selected = result.courses;
+  private async selected(account: Account, provided?: { courses: SelectedCourse[]; termId: number | null; applications?: SelectedCourse[] }) {
+    const result = provided ?? await this.read(account, client => client.selected()); account.selected = result.courses; rememberApplications(account, result, this.now(), this.state!.applicationDrops ??= {});
     const previous = result.termId === null ? account.timetable : savedSelection(account, result.termId);
     account.timetable = { termId: result.termId, checkedAt: this.now(), courses: structuredClone(result.courses),
       anchorMonday: previous?.termId === result.termId ? previous?.anchorMonday ?? null : null,
@@ -96,7 +98,7 @@ export class CourseSelectManager {
       task.dropConfirmed = this.state!.drops[`${account.id}:${task.current!.courseCode}:${task.current!.classNo}`] === 'done';
     }
     for (const task of this.state!.tasks.filter(t => t.accountId === account.id && ['uncertain', 'pending'].includes(t.state))) {
-      if (account.selected.some(c => c.cttId === task.section.cttId || c.courseCode === task.section.courseCode && c.classNo === task.section.classNo)) { task.state = 'done'; task.message = '已在已选课程中确认。'; }
+      if (account.selected.some(c => c.cttId === task.section.cttId || c.courseCode === task.section.courseCode && c.classNo === task.section.classNo)) { task.state = 'done'; task.message = '已在已选课程中确认。'; } else if (result.applications?.some(c => c.cttId === task.section.cttId || c.courseCode === task.section.courseCode && c.classNo === task.section.classNo)) { task.state = 'done'; task.message = '已在申请列表中确认，等待录取。'; }
     }
     await this.save(); return result.courses;
   }
@@ -119,13 +121,15 @@ export class CourseSelectManager {
       const result = selectionResult(await this.client(account).select(task.section.cttId, captcha));
       if (result === 'captcha') { task.state = 'captcha'; task.message = '需要图片验证码，请打开选课页输入后确认。'; await this.save(); await this.notify(task, '选课需要验证码'); return; }
       if (result === 'accepted' || result === 'already') {
-        const selected = await this.selected(account);
+        const currentSelection = await this.read(account, client => client.selected());
+        const selected = await this.selected(account, currentSelection);
+        const applied = currentSelection.applications?.some(c => c.cttId === task.section.cttId || c.courseCode === task.section.courseCode && c.classNo === task.section.classNo);
         const confirmed = selected.some(c => c.cttId === task.section.cttId || c.courseCode === task.section.courseCode && c.classNo === task.section.classNo);
-        task.state = confirmed ? 'done' : 'uncertain'; task.message = confirmed ? '已选课程回读确认成功。' : '教务已接受，但已选列表尚未确认，请手动刷新。';
+        task.state = confirmed || applied ? 'done' : 'uncertain'; task.message = confirmed ? '已选课程回读确认成功。' : applied ? '选课申请已提交，等待录取。' : '教务已接受，但已选及申请列表尚未确认，请手动刷新。';
       } else if (result === 'uncertain') { task.state = 'uncertain'; task.message = '教务返回了无法识别的结果，已停止自动重发；请查询已选课程。'; }
       else { task.state = 'watching'; task.message = '本次选课未获接受，等待下一次余量检查。'; task.nextAt = this.now() + task.interval * 1000; }
     } catch (error) { task.state = 'uncertain'; task.message = '请求结果未确认，已停止自动重发；请查询已选课程。'; }
-    await this.save(); if (['done', 'uncertain'].includes(task.state)) await this.notify(task, task.state === 'done' ? '选课成功' : '选课结果待确认');
+    await this.save(); if (['done', 'uncertain'].includes(task.state)) await this.notify(task, task.state === 'done' ? account.selected.some(c => c.cttId === task.section.cttId) ? '选课成功' : '选课申请已提交' : '选课结果待确认');
   }
   private async route(path: string, body: Record<string, unknown>) {
     if (path === '/__tick') { await this.runDue(); return this.view(); }
@@ -149,7 +153,7 @@ export class CourseSelectManager {
       let account = this.state!.accounts.find(a => a.username === username);
       if (account && this.pendingLogins.get(account.id)?.challenge()) { this.state!.currentAccount = account.id; return this.view(); }
       const client = new AcademicClient(this.host.fetch);
-      const next: Account = { id: account?.id ?? globalThis.crypto.randomUUID(), username, cookies: client.snapshot(), expired: true, selected: account?.selected ?? [], timetable: account?.timetable, selectedSemesters: account?.selectedSemesters, ...(body.remember === true ? { password } : {}) };
+      const next: Account = { id: account?.id ?? globalThis.crypto.randomUUID(), username, cookies: client.snapshot(), expired: true, selected: account?.selected ?? [], applications: account?.applications, timetable: account?.timetable, selectedSemesters: account?.selectedSemesters, ...(body.remember === true ? { password } : {}) };
       if (account) this.state!.accounts[this.state!.accounts.indexOf(account)] = next; else this.state!.accounts.push(next);
       this.state!.currentAccount = next.id; this.clients.delete(next.id);
       try { await client.login(username, password); next.expired = false; this.clients.set(next.id, client); }
@@ -182,6 +186,18 @@ export class CourseSelectManager {
       }
     }
     const account = this.account();
+    if (path === '/applications' || path === '/applications/withdraw') {
+      const refresh = async () => {
+        const result = await this.read(account, client => client.selected());
+        if (result.applications === undefined) throw new CourseSelectError('ACADEMIC_FORMAT', '教务响应未提供已申请课程，原缓存已保留。');
+        await this.selected(account, result);
+      };
+      if (path === '/applications') await refresh();
+      else await withdrawApplication(account, body, this.state!.applicationDrops ??= {}, {
+        refresh, save: () => this.save(), submit: (code, classNo) => this.client(account).drop(code, classNo, '1'),
+      });
+      return this.view();
+    }
     if (path === '/selected') { await this.selected(body.accountId ? this.account(String(body.accountId)) : account); return this.view(); }
     if (path === '/selected/semester') {
       const target = body.accountId ? this.account(String(body.accountId)) : account, termId = Number(body.termId);
@@ -194,6 +210,7 @@ export class CourseSelectManager {
       }
       if (body.reload === true) {
         const current = await this.read(target, client => client.selected());
+        rememberApplications(target, current, this.now(), this.state!.applicationDrops ??= {});
         if (current.termId === termId) {
           await this.selected(target, current);
           return { accountId: target.id, termId, timetable: target.timetable!, cached: false, readOnly: false } satisfies SelectedSemesterView;

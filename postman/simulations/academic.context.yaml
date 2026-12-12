@@ -26,3 +26,9 @@ directSelection:
   evidence: Local collection 6/6 assertions passed; six new single-submission scenarios passed using local academic HTTP only.
   guarantees: No preflight seat gating, one mutation per click, no automatic replay on rejection/unknown response, confirmed roster required for success, captcha remains single-shot, concurrent clicks do not duplicate the mutation.
   providerLimit: Responses are modeled fixtures from this project's existing parser; real school enrollment was not executed.
+applications:
+  contract: desktop/APPLICATIONS.md
+  fixture: desktop/tests/applications.ts
+  evidence: Local collection 7/7 assertions passed; focused application parsing, withdrawal, duplicate protection, shared runtime and production UI checks passed.
+  semantics: selectedCourses are applications; enrollCourses are enrollments. Application withdrawal uses cancelType=1; enrolled drops retain cancelType=2.
+  providerLimit: All mutations ran against modeled local HTTP; real school enrollment and cancellation were not executed.

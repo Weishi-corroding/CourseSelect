@@ -1,7 +1,7 @@
 import forge from 'node-forge';
 import makeFetchCookie from 'fetch-cookie';
 import { CookieJar, type SerializedCookieJar } from 'tough-cookie';
-import { parseSections, parseSelected } from './parser';
+import { parseSections, parseSelected, parseApplications } from './parser';
 import { parseTeachingPlan, type TeachingPlan } from './teaching-plan';
 import { parseStudentCourseTable } from './student-table';
 import { semesterCode, semesterName, semesters } from './semester';
@@ -129,9 +129,9 @@ export class AcademicClient {
     if (/cas\.dhu\.edu\.cn|\/dhu\/casLogin|^\s*(?:<!doctype html|<html)/i.test(text)) throw new CourseSelectError('ACADEMIC_SESSION', '教务登录已过期，请重新登录。');
     try { return JSON.parse(text); } catch { throw new CourseSelectError(mutation ? 'ACADEMIC_UNCERTAIN' : 'ACADEMIC_FORMAT', mutation ? '提交结果无法识别，请先查询已选课程。' : '教务响应格式无法识别。'); }
   }
-  async selected(): Promise<{ courses: SelectedCourse[]; termId: number | null }> {
+  async selected(): Promise<{ courses: SelectedCourse[]; termId: number | null; applications?: SelectedCourse[] }> {
     const data = await this.post('/dhu/selectcourse/initSelCourses', new URLSearchParams());
-    return { courses: parseSelected(data), termId: Number(data?.sct?.selectSemester?.id) || null };
+    return { courses: parseSelected(data), applications: parseApplications(data), termId: Number(data?.sct?.selectSemester?.id) || null };
   }
   async selectedSemester(studentCode: string, termId: number): Promise<SelectedCourse[]> {
     if (!/^\d{1,20}$/.test(studentCode) || !semesters.some(([id]) => id === termId)) throw new CourseSelectError('ACADEMIC_INPUT', '请提供有效学号和教务学期。');
@@ -180,6 +180,6 @@ export class AcademicClient {
   }
   access(courseCode: string) { return this.post('/dhu/selectcourse/accessJudge', new URLSearchParams({ courseCode })); }
   select(cttId: string, captcha = '') { return this.post('/dhu/selectcourse/scSubmit', new URLSearchParams({ cttId, needMaterial: 'false', ...(captcha ? { capCode: captcha } : {}) }), true); }
-  drop(courseCode: string, classNo: string) { return this.post('/dhu/selectcourse/cancelSC', new URLSearchParams({ courseCode, classNo, cancelType: '2' }), true); }
+  drop(courseCode: string, classNo: string, cancelType: '1' | '2' = '2') { return this.post('/dhu/selectcourse/cancelSC', new URLSearchParams({ courseCode, classNo, cancelType }), true); }
   async captcha() { return (await this.request(JW + '/dhu/captcha/code?_=' + Date.now())).arrayBuffer(); }
 }

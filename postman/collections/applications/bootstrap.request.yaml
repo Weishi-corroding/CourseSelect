@@ -1,0 +1,15 @@
+$kind: http-request
+name: Get local CSRF token
+order: 1000
+method: GET
+url: '{{base}}/api/bootstrap'
+scripts:
+  - type: beforeRequest
+    language: text/javascript
+    code: |
+      if (!String(pm.variables.get('base')).startsWith('http://127.0.0.1:')) throw new Error('Local fixture only');
+  - type: afterResponse
+    language: text/javascript
+    code: |
+      pm.test('bootstrap 200', () => pm.response.to.have.status(200));
+      pm.collectionVariables.set('csrf', pm.response.json().csrf);
