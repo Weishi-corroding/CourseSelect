@@ -82,6 +82,7 @@ export const desktopRoutes = new Set([
   "/catalog",
   "/sections",
   "/plan",
+  "/select",
   "/start",
   "/pause",
   "/captcha-submit",
@@ -579,8 +580,8 @@ export class DesktopRuntime {
         task.state = "uncertain";
         task.message = "提交结果未知，请回查已选；不会自动重发。";
       } else {
-        task.state = task.stopRequested ? "paused" : "watching";
-        task.message = "教务明确未接受本次选课，等待下一轮。";
+        task.state = task.once || task.stopRequested ? "paused" : "watching";
+        task.message = task.once ? "教务未接受本次选课，单次提交已结束。" : "教务明确未接受本次选课，等待下一轮。";
       }
     } catch (error) {
       if (
@@ -589,21 +590,26 @@ export class DesktopRuntime {
       ) {
         // A recognized login-page response explicitly rejected authentication; unknown redirects stay uncertain.
         account.expired = true;
-        try {
-          await this.loginAccount(account);
-          const enrolled = await this.selected(account);
-          task.state = enrolled.some((c) => same(c, task.section))
-            ? "done"
-            : task.stopRequested
-              ? "paused"
-              : "watching";
-          task.message =
-            task.state === "done"
-              ? "重登后已回读确认选课成功。"
-              : "明确登录失效后已重登，等待下一轮。";
-        } catch {
+        if (task.once) {
           task.state = "paused";
-          task.message = "登录失效且无法自动重登，请重新登录后继续。";
+          task.message = "教务登录已失效，单次提交已停止，请重新登录。";
+        } else {
+          try {
+            await this.loginAccount(account);
+            const enrolled = await this.selected(account);
+            task.state = enrolled.some((c) => same(c, task.section))
+              ? "done"
+              : task.stopRequested
+                ? "paused"
+                : "watching";
+            task.message =
+              task.state === "done"
+                ? "重登后已回读确认选课成功。"
+                : "明确登录失效后已重登，等待下一轮。";
+          } catch {
+            task.state = "paused";
+            task.message = "登录失效且无法自动重登，请重新登录后继续。";
+          }
         }
       } else {
         task.state = "uncertain";
@@ -1275,6 +1281,28 @@ export class DesktopRuntime {
         this.state.tasks.push(this.task(account, section));
       return;
     }
+    if (path === "/select") {
+      if (body.confirm !== true) fail("请确认选择该教学班。");
+      if (body.termId !== this.state.termId) fail("学期已变化，请刷新课程库后再选课。");
+      if (account.expired) fail("请先登录当前教务账号。");
+      const section = this.section(body.cttId);
+      if (this.progress.running || this.running.size || this.state.tasks.some(t => t.accountId === account.id && (active(t) || t.state === "pending")))
+        fail("请等待当前请求完成或停止该账号的监控任务，再直接选课。");
+      if (account.selected.some(c => same(c, section))) fail("已选该教学班，无需重复提交。");
+      if (this.state.tasks.some(t => t.accountId === account.id && t.candidates.some(s => s.cttId === section.cttId || s.courseCode === section.courseCode) && ["pending", "uncertain", "captcha"].includes(t.state)))
+        fail("该课程有待确认或待验证码的请求，请先处理已有记录。");
+      let task = this.state.tasks.find(t => t.accountId === account.id && t.mode !== "drop" && t.mode !== "upgrade" && t.section.cttId === section.cttId && ["paused", "failed"].includes(t.state));
+      if (!task) { task = this.task(account, section, "direct"); this.state.tasks.push(task); }
+      Object.assign(task, { section, candidates: [section], mode: "direct", once: true, stopRequested: false, prerequisites: [] });
+      delete task.scheduledAt;
+      delete task.groupedInto;
+      const key = `${account.id}:${section.courseCode || section.cttId}`;
+      this.locks.add(key);
+      const work = this.submit(task).finally(() => { this.locks.delete(key); this.running.delete(task!.id); });
+      this.running.set(task.id, work);
+      await work;
+      return;
+    }
     if (path === "/desktop/drop-plan") {
       const code = String(body.courseCode ?? "").trim(),
         classNo = String(body.classNo ?? "").trim();
@@ -1474,6 +1502,7 @@ export class DesktopRuntime {
       )
         fail("请选择未来的香港时间。");
       for (const task of tasks) {
+        delete task.once;
         if (task.mode !== "drop" && task.mode !== "upgrade")
           task.mode = body.mode === "direct" ? "direct" : "pickup";
         if (

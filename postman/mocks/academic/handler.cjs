@@ -24,9 +24,9 @@ createServer(async (req, res) => {
  if (typeof body === 'string' || Buffer.isBuffer(body)) { try { body = JSON.parse(String(body)); } catch { body = Object.fromEntries(new URLSearchParams(String(body))); } }
  body ||= {};
  if (url.pathname === '/__control') {
-   if (body.reset) { await write('calls', {}); await write('selected', initial()); await write('mode', 'normal'); await write('lastPlan', null); await write('lastStudentTable', null); await write('username', '202500001'); await write('authenticated', true); await write('mfaVerified', false); await write('codeSent', false); }
+   if (body.reset) { await write('calls', {}); await write('selected', initial()); await write('mode', 'normal'); await write('lastPlan', null); await write('lastStudentTable', null); await write('lastSubmit', null); await write('username', '202500001'); await write('authenticated', true); await write('mfaVerified', false); await write('codeSent', false); }
    if (body.mode) await write('mode', body.mode);
-   return reply(200, { contract: 'dhu-academic-contract', calls: await read('calls', {}), selected: await read('selected', initial()), lastPlan: await read('lastPlan', null), lastStudentTable: await read('lastStudentTable', null) });
+   return reply(200, { contract: 'dhu-academic-contract', calls: await read('calls', {}), selected: await read('selected', initial()), lastPlan: await read('lastPlan', null), lastStudentTable: await read('lastStudentTable', null), lastSubmit: await read('lastSubmit', null) });
  }
  const calls = await read('calls', {}); calls[url.pathname] = (calls[url.pathname] || 0) + 1; await write('calls', calls);
  const mode = await read('mode', 'normal');
@@ -103,6 +103,9 @@ createServer(async (req, res) => {
  if (url.pathname === '/dhu/selectcourse/initACC') return reply(200, { success: true, aaData: [{ cttId: 1002, maxCnt: 2, enrollCnt: mode === 'full' ? 2 : 1 }] });
  if (url.pathname === '/dhu/selectcourse/accessJudge') return reply(200, { success: true });
  if (url.pathname === '/dhu/selectcourse/scSubmit') {
+   await write('lastSubmit', body);
+   if (mode === 'slow-select') await new Promise(resolve => setTimeout(resolve, 400));
+   if (mode === 'accepted-unconfirmed') return reply(200, { success: true });
    if (mode === 'captcha' && body.capCode !== 'fixture') return reply(200, { success: false, msg: 'F' });
    if (mode === 'false-with-true') return reply(200, { success: false, msg: 'not true' });
    if (mode === 'full') return reply(200, { success: false, msg: 'Full' });
@@ -111,6 +114,7 @@ createServer(async (req, res) => {
    if (!selected.some(c => String(c.jxbdm) === '1002')) selected.push({ ...initial()[0], jxbdm: '1002', classNo: 2 });
    await write('selected', selected); return reply(200, { success: true });
  }
+ if (url.pathname === '/dhu/captcha/code') { res.writeHead(200, { 'Content-Type': 'image/png' }); return res.end(Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aL1sAAAAASUVORK5CYII=', 'base64')); }
  if (url.pathname === '/dhu/selectcourse/cancelSC') {
    if (mode === 'drop-unknown') return reply(503, 'unknown', 'text/plain');
    const selected = await read('selected', initial()); await write('selected', selected.filter(c => !(c.courseCode === body.courseCode && String(c.classNo) === String(body.classNo)))); return reply(200, { success: true });

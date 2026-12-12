@@ -20,3 +20,9 @@ unresolved:
 validation:
   - Run postman simulation run postman/simulations/academic.sim.yaml --port 4900 --no-history --output ndjson.
   - Run desktop npm test and inspect simulation request events for initTSCourses.
+directSelection:
+  contract: desktop/DIRECT_SELECTION.md
+  fixture: desktop/tests/direct-selection.ts
+  evidence: Local collection 6/6 assertions passed; six new single-submission scenarios passed using local academic HTTP only.
+  guarantees: No preflight seat gating, one mutation per click, no automatic replay on rejection/unknown response, confirmed roster required for success, captcha remains single-shot, concurrent clicks do not duplicate the mutation.
+  providerLimit: Responses are modeled fixtures from this project's existing parser; real school enrollment was not executed.
