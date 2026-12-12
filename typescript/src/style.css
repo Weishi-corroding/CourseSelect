@@ -81,3 +81,8 @@
 :root[data-theme=dark] .course-select .cs-calendar-conflict-mark{background:#64462a80;border-color:#b785524d;color:#e3bc8b}
 @media(prefers-reduced-motion:reduce){.course-select .cs-calendar-card{transition:none}}
 @media(max-width:540px){.course-select .cs-calendar-scroll{max-height:70vh}.course-select .cs-calendar-unplaced{grid-template-columns:1fr}.course-select .cs-view-switch button{min-height:34px}}
+.course-select .cs-list .cs-selected-course{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:16px;align-items:start}
+.course-select .cs-selected-course-content{min-width:0;overflow-wrap:anywhere}
+.course-select .cs-enrolled-drop{justify-self:end;min-width:68px;white-space:nowrap;color:var(--danger,#bf514c)}
+.desktop-shared .cs-selected-course-content>h4{font-size:14px}
+.desktop-shared .cs-selected-course-content>p{font-size:12px}
