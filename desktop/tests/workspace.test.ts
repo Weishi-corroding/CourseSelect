@@ -113,7 +113,6 @@ it("shows full course/teacher/id labels and requires confirmation for batch star
     expect.objectContaining({
       ids: ["task1"],
       confirm: true,
-      mode: "pickup",
       interval: 0.5,
     }),
   );
@@ -134,6 +133,14 @@ it("does not start when the user cancels or settings fail", async () => {
     "/desktop/start-many",
     expect.anything(),
   );
+});
+it('provides a separate mode menu on each selection task', async () => {
+  const { el, action } = await page('tasks');
+  expect(el.querySelector('[aria-label="启动模式"]')).toBeNull();
+  const picker = el.querySelector<HTMLSelectElement>('[aria-label="任务启动模式 294277"]')!;
+  expect(picker.closest('article')).not.toBeNull();
+  await act(async () => { picker.value = 'direct'; picker.dispatchEvent(new Event('change', { bubbles: true })); });
+  expect(action).toHaveBeenCalledWith('/desktop/task-mode', { id: 'task1', mode: 'direct' });
 });
 it("exposes migration, full fetch, batch login, push and theme controls", async () => {
   const { el, action } = await page("settings");

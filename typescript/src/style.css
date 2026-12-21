@@ -86,3 +86,28 @@
 .course-select .cs-enrolled-drop{justify-self:end;min-width:68px;white-space:nowrap;color:var(--danger,#bf514c)}
 .desktop-shared .cs-selected-course-content>h4{font-size:14px}
 .desktop-shared .cs-selected-course-content>p{font-size:12px}
+
+/* Keep shared controls usable with keyboard, zoom, and narrow host surfaces. */
+.course-select :where(button,input,select,a):focus-visible{outline:2px solid var(--accent,#2173df);outline-offset:3px}
+.course-select :where(button,input,select){box-sizing:border-box}
+.course-select button:disabled{cursor:not-allowed}
+.course-select .cs-tabs{max-width:100%;overflow-x:auto;scrollbar-width:thin}
+.course-select .cs-tabs button{flex-shrink:0}
+.course-select .cs-list article{min-width:0;overflow-wrap:anywhere}
+.course-select .cs-calendar-grid-header,.course-select .cs-calendar-grid-body{grid-template-columns:var(--cs-time-width) repeat(var(--cs-day-count,7),minmax(0,1fr))}
+.course-select .cs-calendar-single-day{min-width:280px}
+.course-select .cs-calendar-card-content>*{flex-shrink:0}
+.course-select .cs-calendar-toolbar>div{margin-right:auto}
+@media(max-width:540px){
+  .course-select .cs-toolbar,.course-select .cs-account,.course-select .cs-selected-displaybar{align-items:flex-start}
+  .course-select .cs-actions>button,.course-select .cs-toolbar>button,.course-select .cs-tabs button,.course-select .cs-view-switch button{min-height:44px}
+  .course-select .cs-filters>input,.course-select .cs-filters>select{flex:1 1 140px;min-height:44px;width:100%}
+  .course-select .cs-calendar-toolbar select{min-height:44px;height:auto}
+  .course-select .cs-calendar-single-day{--cs-slot-height:68px}
+  .course-select .cs-calendar-details{padding:12px;gap:8px}
+  .course-select .cs-selected-displaybar{flex-wrap:wrap}
+}
+@media(forced-colors:active){
+  .course-select .cs-calendar-card{border:1px solid ButtonText}
+  .course-select .cs-calendar-card.is-conflict{border:2px dashed Highlight}
+}

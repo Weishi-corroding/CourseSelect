@@ -4,7 +4,7 @@
 
 ## WebProxy 分支
 
-当前分支 `codex/webproxy-login` 仅通过 WebProxy 登录和发送教务请求，支持企业微信二次验证；直连 CAS/JW 登录及旧教务 Cookie 已移除。账号页提交密码后发送并输入企业微信验证码，门户与教务身份均校验成功后才建立会话。详见 [登录链路、接口和复测说明](desktop/WEBPROXY.md)。
+当前分支 `codex/webproxy-login` 仅通过 WebProxy 登录和发送教务请求，支持企业微信二次验证。账号可使用学号、手机号或身份证号，后续课表与教学计划自动使用教务返回的实际学号。桌面端默认加密保存密码，登录态过期时尝试自动重登；额外验证需手动完成。详见 [登录链路、接口和复测说明](desktop/WEBPROXY.md)。
 
 ## TypeScript 前后端工作台
 

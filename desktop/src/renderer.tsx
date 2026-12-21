@@ -373,15 +373,15 @@ function App() {
             </div>
           )}
           <div className="desktop-shared" hidden={page !== "catalog"}>
-            <CourseSelectPanel
-              key={view?.currentAccount}
+            {view && <CourseSelectPanel
+              currentAccountId={view.currentAccount}
               request={request}
               onError={onError}
               onClearError={() => setError("")}
               platform="desktop"
               catalogInfo={view?.catalogInfo}
               onCatalogChange={() => void refresh().catch(onError)}
-            />
+            />}
           </div>
           {view && page !== "catalog" && (
             <Workspace view={view} request={request} act={action} page={page} />

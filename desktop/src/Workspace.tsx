@@ -32,8 +32,7 @@ export default function Workspace({
   const [manual, setManual] = useState(""),
     [dropCode, setDropCode] = useState(""),
     [dropClass, setDropClass] = useState("");
-  const [mode, setMode] = useState("pickup"),
-    [time, setTime] = useState(""),
+  const [time, setTime] = useState(""),
     [old, setOld] = useState("");
   const [interval, setInterval] = useState(view.settings.interval),
     [concurrency, setConcurrency] = useState(view.settings.concurrency),
@@ -42,7 +41,6 @@ export default function Workspace({
     [username, setUsername] = useState(""),
     [password, setPassword] = useState(""),
     [editing, setEditing] = useState(""),
-    [remember, setRemember] = useState(true),
     [people, setPeople] = useState<Set<string>>(new Set());
   const [term, setTerm] = useState(89),
     [codes, setCodes] = useState(""),
@@ -59,7 +57,7 @@ export default function Workspace({
   }, [view.settings.interval, view.settings.concurrency]);
   const account = view.accounts.find((a) => a.id === view.currentAccount);
   const tasks = view.tasks.filter(
-    (t) => allAccounts || t.accountId === view.currentAccount,
+    (t) => !t.groupedInto && (allAccounts || t.accountId === view.currentAccount),
   );
   const ids = tasks.filter((t) => checked.has(t.id)).map((t) => t.id);
   const toggle = (
@@ -75,14 +73,13 @@ export default function Workspace({
   async function start() {
     if (
       !window.confirm(
-        `确认${time ? "定时" : "立即"}启动所选 ${ids.length} 项计划？\n模式：${labels[mode]}，间隔 ${interval} 秒，并发 ${concurrency}。\n所选退课计划会先执行，全部确认后才开始该账号的选课。升级可能失去旧课。`,
+        `确认${time ? "定时" : "立即"}启动所选 ${ids.length} 项计划？\n按各任务设置的模式执行，间隔 ${interval} 秒，并发 ${concurrency}。\n所选退课计划会先执行，全部确认后才开始该账号的选课。升级可能失去旧课。`,
       )
     )
       return;
     if (!(await act("/desktop/settings", { interval, concurrency }))) return;
     await act("/desktop/start-many", {
       ids,
-      mode,
       interval,
       ...(time ? { scheduledAt: time + "+08:00" } : {}),
       confirm: true,
@@ -194,17 +191,6 @@ export default function Workspace({
         <div className="work-card task-execution">
           <div className="work-row">
             <label>
-              启动模式
-              <select
-                aria-label="启动模式"
-                value={mode}
-                onChange={(e) => setMode(e.target.value)}
-              >
-                <option value="pickup">捡漏（同课程候选合并）</option>
-                <option value="direct">直接并发抢课</option>
-              </select>
-            </label>
-            <label>
               间隔（秒）
               <input
                 aria-label="任务间隔"
@@ -294,6 +280,10 @@ export default function Workspace({
           >
             {tasks.map((task) => (
               <article className={"task " + task.state} key={task.id}>
+                {(task.mode === "pickup" || task.mode === "direct") && <select className="task-mode" aria-label={"任务启动模式 " + task.section.cttId} value={task.mode} disabled={!["paused", "failed"].includes(task.state) || !!task.scheduledAt} onChange={e => void act("/desktop/task-mode", { id: task.id, mode: e.target.value })}>
+                  <option value="pickup">捡漏</option>
+                  <option value="direct">抢课</option>
+                </select>}
                 <label className="inline">
                   <input
                     type="checkbox"
@@ -413,7 +403,7 @@ export default function Workspace({
                       t.accountId === view.currentAccount &&
                       t.mode !== "drop",
                   )
-                  .map((t) => t.section.cttId);
+                  .flatMap((t) => t.candidates.map(s => s.cttId));
                 if (
                   window.confirm(
                     `保存 ${candidates.length} 个候选的升级计划？启动后可能失去旧班级。`,
@@ -487,7 +477,6 @@ export default function Workspace({
                     setName(a.name);
                     setUsername(a.username);
                     setPassword("");
-                    setRemember(a.savedPassword);
                   }}
                 >
                   编辑
@@ -509,14 +498,14 @@ export default function Workspace({
             >
               全选账号
             </button>
-            <button
-              disabled={!people.size}
-              onClick={() =>
-                void act("/desktop/login-many", { accountIds: [...people] })
-              }
-            >
-              更新所选账号登录态
-            </button>
+              <button
+                disabled={!people.size}
+                onClick={() =>
+                  void act("/desktop/login-many", { accountIds: [...people] })
+                }
+              >
+                更新所选账号登录态
+              </button>
           </div>
           <form
             className="work-row"
@@ -527,7 +516,7 @@ export default function Workspace({
                 name,
                 username,
                 password,
-                remember,
+                remember: true,
               });
               setPassword("");
             }}
@@ -542,9 +531,9 @@ export default function Workspace({
               />
             </label>
             <label>
-              学号
+              账号（学号 / 手机号 / 身份证号）
               <input
-                aria-label="选课人学号"
+                aria-label="选课人账号"
                 value={username}
                 onChange={(e) => setUsername(e.target.value)}
                 required
@@ -558,14 +547,6 @@ export default function Workspace({
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
               />
-            </label>
-            <label className="inline">
-              <input
-                type="checkbox"
-                checked={remember}
-                onChange={(e) => setRemember(e.target.checked)}
-              />
-              加密保存，过期自动重登
             </label>
             <button type="submit">{editing ? "保存修改" : "添加选课人"}</button>
             <button

@@ -60,6 +60,7 @@ beforeEach(() => {
   stored = undefined;
   time = Date.parse("2026-12-01T17:00:00+08:00");
   vi.spyOn(AcademicClient.prototype, "login").mockResolvedValue();
+  vi.spyOn(AcademicClient.prototype, "studentNumber").mockResolvedValue('fictional');
   vi.spyOn(AcademicClient.prototype, "selected").mockImplementation(
     async () => ({ courses: structuredClone(roster), termId: 88 }),
   );
@@ -115,7 +116,7 @@ async function env() {
   const state = () => manager.dispatch<DesktopView>("/state");
   const plan = async (cttId = "101") => {
     await manager.dispatch("/plan", { cttId });
-    return (await state()).tasks.find((t) => t.section.cttId === cttId)!;
+    return (await state()).tasks.find((t) => t.candidates.some(s => s.cttId === cttId))!;
   };
   const start = async (ids: string[], body = {}) =>
     manager.dispatch("/desktop/start-many", {
@@ -131,6 +132,13 @@ async function env() {
   return { manager, host, fetch, state, plan, start, run };
 }
 describe("desktop parity engine", () => {
+  it.each([{ success: false, msg: '选课未开放' }, { success: false, message: '不在选课时间内' }])('shows the academic rejection message verbatim', async response => {
+    const e = await env(), task = await e.plan();
+    select.mockResolvedValue(response);
+    await e.start([task.id], { mode: 'direct' }); await e.run();
+    expect((await e.state()).tasks[0].message).toBe(response.msg ?? response.message);
+    expect((await e.state()).tasks[0].state).toBe('watching');
+  });
   it("persists per-account historical selections, enriches from the same semester, and does not change current enrollment or tasks", async () => {
     const e = await env();
     await e.manager.dispatch("/selected");
@@ -469,9 +477,45 @@ describe("desktop parity engine", () => {
     expect(available).toHaveBeenCalledTimes(1);
     expect(select).toHaveBeenCalledTimes(1);
     expect(select).toHaveBeenCalledWith("101", "");
-    expect(
-      (await e.state()).tasks.find((t) => t.id === b.id)?.message,
-    ).toContain("本候选不再提交");
+    expect(a.id).toBe(b.id);
+    expect((await e.state()).tasks).toHaveLength(1);
+    expect((await e.state()).tasks[0].candidates.map(s => s.cttId)).toEqual(['101', '102']);
+  });
+  it('keeps one persisted pickup monitor, polls once per round and chooses any candidate with a vacancy', async () => {
+    const e = await env();
+    const task = await e.plan('101'); await e.plan('102'); await e.plan('102');
+    expect((await e.state()).tasks).toHaveLength(1);
+    const restored = new DesktopRuntime(e.host, catalog());
+    expect((await restored.dispatch<DesktopView>('/state')).tasks[0].candidates).toHaveLength(2);
+    available.mockResolvedValue([{ cttId: '101', maxCnt: 30, enrollCnt: 30 }, { cttId: '102', maxCnt: 30, enrollCnt: 30 }]);
+    await e.manager.dispatch('/desktop/start-many', { ids: [task.id], confirm: true });
+    await e.run(); expect(available).toHaveBeenCalledTimes(1); expect(select).not.toHaveBeenCalled();
+    time += 1000;
+    available.mockResolvedValue([{ cttId: '101', maxCnt: 30, enrollCnt: 30 }, { cttId: '102', maxCnt: 30, enrollCnt: 29 }]);
+    await e.run();
+    expect(available).toHaveBeenCalledTimes(2); expect(select).toHaveBeenCalledExactlyOnceWith('102', '');
+  });
+  it('runs same-course teaching classes concurrently only after selecting direct mode', async () => {
+    const e = await env();
+    const task = await e.plan('101'); await e.plan('102');
+    await e.manager.dispatch('/desktop/task-mode', { id: task.id, mode: 'direct' });
+    const releases: (() => void)[] = [];
+    select.mockImplementation(async () => { await new Promise<void>(resolve => releases.push(resolve)); return { success: false }; });
+    await e.manager.dispatch('/desktop/start-many', { ids: [task.id], confirm: true });
+    await e.manager.tick();
+    await vi.waitFor(() => expect(releases).toHaveLength(2));
+    expect(available).not.toHaveBeenCalled();
+    expect((await e.state()).running).toBe(2);
+    releases.forEach(release => release()); await e.manager.drain();
+    expect(select.mock.calls.map(c => c[0])).toEqual(['101', '102']);
+  });
+  it('preserves independently configured task modes in a mixed batch and forbids editing running tasks', async () => {
+    const e = await env(), pickup = await e.plan('101'), direct = await e.plan('201');
+    await e.manager.dispatch('/desktop/task-mode', { id: direct.id, mode: 'direct' });
+    await e.manager.dispatch('/desktop/start-many', { ids: [pickup.id, direct.id], confirm: true });
+    expect((await e.state()).tasks.map(t => t.mode)).toEqual(['pickup', 'direct']);
+    await expect(e.manager.dispatch('/desktop/task-mode', { id: pickup.id, mode: 'direct' })).rejects.toThrow('停止任务');
+    await e.run(); expect(available).toHaveBeenCalledExactlyOnceWith('C1');
   });
   it("checks all upgrade candidates, drops only after a vacancy and confirms the replacement", async () => {
     const e = await env();

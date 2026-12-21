@@ -103,6 +103,7 @@ export const desktopRoutes = new Set([
   "/desktop/login-many",
   "/desktop/settings",
   "/desktop/start-many",
+  "/desktop/task-mode",
   "/desktop/remove-many",
   "/desktop/drop-plan",
   "/desktop/upgrade-plan",
@@ -235,6 +236,7 @@ export class DesktopRuntime {
           task.message = "上次提交中途退出，请回查已选课程；不会自动重发。";
         }
       }
+      this.mergePickupPlans();
     })());
   }
   private save() {
@@ -459,6 +461,21 @@ export class DesktopRuntime {
       failures: 0,
     };
   }
+  private mergePickupPlans(preferredId?: string) {
+    const owners = new Map<string, DesktopTask>();
+    const removed = new Set<string>();
+    for (const task of [...this.state.tasks].sort((a, b) => a.id === preferredId ? -1 : b.id === preferredId ? 1 : 0)) {
+      if (task.mode !== "pickup" || !task.section.courseCode || !["paused", "failed"].includes(task.state) || this.running.has(task.id) || task.scheduledAt || task.once) continue;
+      if (task.groupedInto && this.state.tasks.some(t => t.id === task.groupedInto && (active(t) || this.running.has(t.id) || ["pending", "uncertain", "captcha"].includes(t.state)))) continue;
+      const key = `${task.accountId}:${task.section.courseCode}`;
+      const owner = owners.get(key);
+      if (!owner) { owners.set(key, task); delete task.groupedInto; continue; }
+      owner.candidates = [...new Map([...owner.candidates, ...task.candidates].map(s => [s.cttId, s])).values()];
+      owner.attempts += task.attempts;
+      removed.add(task.id);
+    }
+    this.state.tasks = this.state.tasks.filter(t => !removed.has(t.id));
+  }
   private async selected(
     account: Account,
     provided?: { courses: SelectedCourse[]; termId: number | null; applications?: SelectedCourse[] },
@@ -565,9 +582,8 @@ export class DesktopRuntime {
     task.message = "正在提交，等待教务确认。";
     await this.save();
     try {
-      const result = selectionResult(
-        await this.client(account).select(task.section.cttId, captcha),
-      );
+      const response = await this.client(account).select(task.section.cttId, captcha);
+      const result = selectionResult(response);
       if (result === "captcha") {
         task.state = "captcha";
         task.message = "需要人工输入图片验证码。";
@@ -594,7 +610,7 @@ export class DesktopRuntime {
         task.message = "提交结果未知，请回查已选；不会自动重发。";
       } else {
         task.state = task.once || task.stopRequested ? "paused" : "watching";
-        task.message = task.once ? "教务未接受本次选课，单次提交已结束。" : "教务明确未接受本次选课，等待下一轮。";
+        task.message = [response?.msg, response?.message].find(value => typeof value === "string" && value.trim())?.trim() || "教务未返回具体原因。";
       }
     } catch (error) {
       if (
@@ -867,7 +883,7 @@ export class DesktopRuntime {
       if (dependencies.some((t) => t?.state !== "done")) continue;
       const keys = [
         task.current?.courseCode,
-        ...task.candidates.map((s) => s.courseCode || s.cttId),
+        ...task.candidates.map((s) => task.mode === "direct" ? `class:${s.cttId}` : s.courseCode || s.cttId),
       ]
         .filter(Boolean)
         .map((code) => `${task.accountId}:${code}`);
@@ -978,7 +994,7 @@ export class DesktopRuntime {
       const username = String(body.username ?? "").trim(),
         password = String(body.password ?? "");
       if (!username || username.length > 128 || password.length > 512)
-        fail("请输入有效学号与密码。");
+        fail("请输入有效账号与密码。");
       let account = body.id
         ? this.account(String(body.id))
         : this.state.accounts.find((a) => a.username === username);
@@ -998,7 +1014,7 @@ export class DesktopRuntime {
           (a) => a.id !== account!.id && a.username === username,
         )
       )
-        fail("该学号已经存在。");
+        fail("该登录账号已经存在。");
       const name = String(body.name ?? account?.name ?? username).trim();
       if (
         !name ||
@@ -1050,15 +1066,19 @@ export class DesktopRuntime {
       const ids = Array.isArray(body.accountIds)
         ? body.accountIds.map(String)
         : [this.state.currentAccount];
-      for (const key of new Set(ids)) {
-        const account = this.account(key);
+      const accounts = [...new Set(ids)].map(key => this.account(key));
+      // Validate the selected accounts before starting batch login.
+      for (const account of accounts) {
+        if (this.logins.has(account.id)) fail("所选账号正在登录或验证，请稍候再更新。");
+      }
+      for (const account of accounts) {
         try {
           await this.loginAccount(account);
         } catch (error) {
           account.expired = true;
           this.log(
             error instanceof CourseSelectError && error.code === "ACADEMIC_MFA_REQUIRED"
-              ? `${account.name}：等待企业微信验证码。` : `${account.name}：登录失败，请检查密码或额外验证。`,
+              ? `${account.name}：等待企业微信验证码。` : `${account.name}：登录失败，${error instanceof CourseSelectError ? error.message : '请求未完成，请检查网络后重试。'}`,
             error instanceof CourseSelectError && error.code === "ACADEMIC_MFA_REQUIRED" ? "info" : "error",
           );
         }
@@ -1202,8 +1222,8 @@ export class DesktopRuntime {
           } satisfies SelectedSemesterView;
         }
       }
-      const courses = await this.read(account, (client) =>
-        client.selectedSemester(account.username, termId),
+      const courses = await this.read(account, async (client) =>
+        client.selectedSemester(await client.studentNumber(), termId),
       );
       let catalog = this.state.semesterCatalogs[String(termId)],
         warning: string | undefined;
@@ -1239,15 +1259,16 @@ export class DesktopRuntime {
     }
     if (path === "/teaching-plan") {
       const scSemester = String(body.scSemester ?? "");
-      const data = await this.read(account, (client) =>
-        client.teachingPlan(account.username, scSemester),
-      );
+      const result = await this.read(account, async (client) => {
+        const studentNo = await client.studentNumber();
+        return { studentNo, data: await client.teachingPlan(studentNo, scSemester) };
+      });
       return {
         accountId: account.id,
-        studentNo: account.username,
+        studentNo: result.studentNo,
         scSemester,
         checkedAt: this.now(),
-        data,
+        data: result.data,
       } satisfies import("../shared/types").TeachingPlanResult;
     }
     if (path === "/timetable/semester") {
@@ -1300,16 +1321,18 @@ export class DesktopRuntime {
     }
     if (path === "/plan") {
       const section = this.section(body.cttId, true);
+      if (this.state.tasks.some(t => t.accountId === account.id && !!section.courseCode && t.section.courseCode === section.courseCode && (active(t) || this.running.has(t.id) || t.state === "pending"))) fail("请先停止该课程正在执行的任务，再添加候选班级。");
       if (
         !this.state.tasks.some(
           (t) =>
             t.accountId === account.id &&
             t.mode !== "drop" &&
-            t.section.cttId === section.cttId &&
+            t.candidates.some(s => s.cttId === section.cttId) &&
             t.state !== "done",
         )
       )
         this.state.tasks.push(this.task(account, section));
+      this.mergePickupPlans();
       return;
     }
     if (path === "/select") {
@@ -1323,7 +1346,7 @@ export class DesktopRuntime {
       if (account.applications?.courses.some(c => same(c, section))) fail("已申请该教学班，请在申请列表中查看，无需重复提交。");
       if (this.state.tasks.some(t => t.accountId === account.id && t.candidates.some(s => s.cttId === section.cttId || s.courseCode === section.courseCode) && ["pending", "uncertain", "captcha"].includes(t.state)))
         fail("该课程有待确认或待验证码的请求，请先处理已有记录。");
-      let task = this.state.tasks.find(t => t.accountId === account.id && t.mode !== "drop" && t.mode !== "upgrade" && t.section.cttId === section.cttId && ["paused", "failed"].includes(t.state));
+      let task = this.state.tasks.find(t => t.accountId === account.id && t.mode !== "drop" && t.mode !== "upgrade" && t.candidates.length === 1 && t.section.cttId === section.cttId && ["paused", "failed"].includes(t.state));
       if (!task) { task = this.task(account, section, "direct"); this.state.tasks.push(task); }
       Object.assign(task, { section, candidates: [section], mode: "direct", once: true, stopRequested: false, prerequisites: [] });
       delete task.scheduledAt;
@@ -1476,13 +1499,25 @@ export class DesktopRuntime {
       }
       return;
     }
+    if (path === "/desktop/task-mode") {
+      const task = this.state.tasks.find(t => t.id === String(body.id)) ?? fail("任务不存在。");
+      if (body.mode !== "direct" && body.mode !== "pickup") fail("请选择抢课或捡漏模式。");
+      if (task.mode === "drop" || task.mode === "upgrade" || !["paused", "failed"].includes(task.state) || task.scheduledAt || this.running.has(task.id)) fail("请先停止任务并处理未确认结果，再修改模式。");
+      if (body.mode === "pickup" && task.candidates.some(s => !s.courseCode)) fail("捡漏需要完整课程代码。");
+      task.mode = body.mode as Mode;
+      delete task.once;
+      this.mergePickupPlans(task.id);
+      return;
+    }
     if (path === "/desktop/start-many" || path === "/start") {
       if (body.confirm !== true) fail("请核对计划并确认启动。");
       const ids = new Set(
         (Array.isArray(body.ids) ? body.ids : [body.id]).map(String),
       );
-      const tasks = this.state.tasks.filter((t) => ids.has(t.id));
+      let tasks = this.state.tasks.filter((t) => ids.has(t.id));
       if (!tasks.length) fail("请选择需要启动的计划。");
+      if (body.mode !== undefined && body.mode !== "direct" && body.mode !== "pickup") fail("请选择抢课或捡漏模式。");
+      if (tasks.some(t => this.state.tasks.some(other => other.id !== t.id && !ids.has(other.id) && other.accountId === t.accountId && (active(other) || this.running.has(other.id) || other.state === "captcha") && ((body.mode ?? t.mode) !== "direct" || other.mode !== "direct") && other.candidates.some(a => t.candidates.some(b => a.courseCode && a.courseCode === b.courseCode))))) fail("该课程已有任务运行，请先停止后再启动。");
       if (
         tasks.some(
           (t) =>
@@ -1535,7 +1570,7 @@ export class DesktopRuntime {
         fail("请选择未来的香港时间。");
       for (const task of tasks) {
         delete task.once;
-        if (task.mode !== "drop" && task.mode !== "upgrade")
+        if (body.mode !== undefined && task.mode !== "drop" && task.mode !== "upgrade")
           task.mode = body.mode === "direct" ? "direct" : "pickup";
         if (
           task.mode !== "direct" &&
@@ -1543,9 +1578,8 @@ export class DesktopRuntime {
         )
           fail("未知编号只支持直接抢课；捡漏或升级请先补齐课程信息。");
         delete task.groupedInto;
-        if (task.mode !== "upgrade") task.candidates = [task.section];
       }
-      if (body.mode === "pickup") {
+      {
         const groups = new Map<string, DesktopTask[]>();
         for (const task of tasks.filter((t) => t.mode === "pickup")) {
           const key = task.accountId + ":" + task.section.courseCode;
@@ -1553,10 +1587,23 @@ export class DesktopRuntime {
         }
         for (const group of groups.values()) {
           const owner = group[0];
-          owner.candidates = group.map((t) => t.section);
+          owner.candidates = [...new Map(group.flatMap(t => t.candidates).map(s => [s.cttId, s])).values()];
           for (const child of group.slice(1)) child.groupedInto = owner.id;
         }
       }
+      // Direct mode retains one independently scheduled submission per teaching class.
+      const expanded: DesktopTask[] = [];
+      for (const task of tasks) {
+        if (task.mode !== "direct" || task.candidates.length < 2) { expanded.push(task); continue; }
+        const candidates = [...task.candidates];
+        task.section = candidates[0]; task.candidates = [candidates[0]];
+        expanded.push(task);
+        for (const section of candidates.slice(1)) {
+          const child = this.task(this.account(task.accountId), section, "direct");
+          this.state.tasks.push(child); expanded.push(child);
+        }
+      }
+      tasks = expanded;
       const drops = tasks.filter((t) => t.mode === "drop");
       for (const task of tasks) {
         task.stopRequested = false;

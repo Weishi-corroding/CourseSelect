@@ -55,3 +55,11 @@ msedgedriver.exe.old
 # OS
 Thumbs.db
 .DS_Store
+
+# Keep regression tests reviewable
+!desktop/tests/
+!typescript/tests/
+!tests/
+/tests/*
+!/tests/test_selected_courses.py
+!/tests/test_mutation_results.py

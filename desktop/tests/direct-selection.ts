@@ -10,7 +10,7 @@ import { createBackend } from '../server/app';
 import { createServerCipher } from '../server/cipher';
 import { createVaultStore } from '../server/vault';
 
-const simulation = 'http://127.0.0.1:4915/academic';
+const simulation = process.env.ACADEMIC_TEST_BASE || 'http://127.0.0.1:4915/academic';
 async function control(mode = 'normal', reset = false) {
   return (await fetch(simulation + '/__control', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ mode, reset }) })).json();
 }

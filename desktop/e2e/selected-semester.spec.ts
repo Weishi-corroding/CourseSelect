@@ -37,6 +37,7 @@ test("selected courses switch semesters independently and keep historical record
         username: "202500001",
         signedIn: true,
         savedPassword: false,
+        applications: { termId: 89, checkedAt: 1, courses: [], pendingWithdrawals: [] },
         selected: [springCourse],
         timetable: snapshot(89),
       },
@@ -78,22 +79,22 @@ test("selected courses switch semesters independently and keep historical record
   await page.getByRole("button", { name: "已选课程", exact: true }).click();
   const semester = page.getByRole("spinbutton", { name: "已选课程学期" });
   await expect(semester).toHaveText("2027春");
-  await expect(page.locator(".cs-list")).toContainText("春季已选课程");
+  await expect(page.locator(".course-select > .cs-list").first()).toContainText("春季已选课程");
   await page.getByRole("button", { name: "上一学期", exact: true }).click();
   await expect(semester).toHaveText("2026秋");
-  await expect(page.locator(".cs-list")).toContainText("秋季已选课程");
-  await expect(page.locator(".cs-list")).not.toContainText("春季已选课程");
+  await expect(page.locator(".course-select > .cs-list").first()).toContainText("秋季已选课程");
+  await expect(page.locator(".course-select > .cs-list").first()).not.toContainText("春季已选课程");
   await expect(
     page.getByText("教学班课程编号 88001", { exact: true }),
   ).toBeVisible();
   await expect(
     page.getByRole("button", { name: "退课", exact: true }),
-  ).toHaveCount(0);
+  ).toBeDisabled();
   await semester.focus();
   await page.keyboard.press("ArrowDown");
   await expect(page.getByRole("alert")).toContainText("学期课表读取失败");
   await expect(semester).toHaveText("2026秋");
-  await expect(page.locator(".cs-list")).toContainText("秋季已选课程");
+  await expect(page.locator(".course-select > .cs-list").first()).toContainText("秋季已选课程");
   await page.getByRole("button", { name: "下一学期", exact: true }).click();
   await expect(semester).toHaveText("2027春");
   await page.getByRole("button", { name: "刷新已选课程", exact: true }).click();

@@ -187,14 +187,15 @@ export class CourseSelectManager {
     }
     const account = this.account();
     if (path === '/applications' || path === '/applications/withdraw') {
+      const target = body.accountId === undefined ? account : this.account(String(body.accountId));
       const refresh = async () => {
-        const result = await this.read(account, client => client.selected());
+        const result = await this.read(target, client => client.selected());
         if (result.applications === undefined) throw new CourseSelectError('ACADEMIC_FORMAT', '教务响应未提供已申请课程，原缓存已保留。');
-        await this.selected(account, result);
+        await this.selected(target, result);
       };
       if (path === '/applications') await refresh();
-      else await withdrawApplication(account, body, this.state!.applicationDrops ??= {}, {
-        refresh, save: () => this.save(), submit: (code, classNo) => this.client(account).drop(code, classNo, '1'),
+      else await withdrawApplication(target, body, this.state!.applicationDrops ??= {}, {
+        refresh, save: () => this.save(), submit: (code, classNo) => this.client(target).drop(code, classNo, '1'),
       });
       return this.view();
     }
@@ -216,7 +217,7 @@ export class CourseSelectManager {
           return { accountId: target.id, termId, timetable: target.timetable!, cached: false, readOnly: false } satisfies SelectedSemesterView;
         }
       }
-      const courses = await this.read(target, client => client.selectedSemester(target.username, termId));
+      const courses = await this.read(target, async client => client.selectedSemester(await client.studentNumber(), termId));
       let catalog = this.state!.semesterCatalogs![String(termId)], warning: string | undefined;
       try { if (courses.length) catalog = await this.selectionCatalog(target, termId, courses); }
       catch { warning = '该学期课程库暂时无法补全，已保留课表记录。'; }

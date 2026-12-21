@@ -12,7 +12,7 @@ import { createServerCipher } from '../server/cipher';
 import { CourseSelectManager } from '../../typescript/src/manager';
 import { parseApplications, parseSelected } from '../../typescript/src/parser';
 
-const simulation = 'http://127.0.0.1:4916/academic';
+const simulation = process.env.ACADEMIC_TEST_BASE || 'http://127.0.0.1:4916/academic';
 async function control(mode?: string, reset = false) {
   return (await fetch(simulation + '/__control', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ mode, reset }) })).json();
 }
@@ -57,7 +57,7 @@ async function main() {
       assert(await region.isVisible());
       await page.getByRole('button', { name: '列表', exact: true }).click();
       const response = page.waitForResponse(r => r.url().endsWith('/api/applications/withdraw'));
-      await region.getByRole('button', { name: '退选申请', exact: true }).click();
+      await region.getByRole('button', { name: '退选申请 虚构申请课程', exact: true }).click();
       assert.equal((await response).status(), 200);
       await region.getByText('当前暂无已申请课程。', { exact: true }).waitFor();
       assert.equal((await control()).lastCancel.cancelType, '1');

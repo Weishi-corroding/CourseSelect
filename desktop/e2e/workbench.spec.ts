@@ -26,7 +26,7 @@ test("real browser uses HTTP for cached course query, plans, settings and downlo
   await page.getByRole("button", { name: "账号与设置", exact: true }).click();
   await page.getByLabel("选课人名称", { exact: true }).fill("虚构浏览器用户");
   await page
-    .getByLabel("选课人学号", { exact: true })
+    .getByLabel("选课人账号", { exact: true })
     .fill("fictional-browser");
   await page.getByRole("button", { name: "添加选课人", exact: true }).click();
   await expect(
@@ -34,7 +34,8 @@ test("real browser uses HTTP for cached course query, plans, settings and downlo
   ).toBeVisible();
   await page.getByRole("button", { name: "课程与已选", exact: true }).click();
   await page.getByLabel("课程代码或名称", { exact: true }).fill("130101");
-  await page.getByRole("button", { name: /课程代码 130101/ }).click();
+  const courseButton = page.getByRole("button", { name: /课程代码 130101/ });
+  if (await courseButton.getAttribute("aria-expanded") !== "true") await courseButton.click();
   await page
     .getByRole("button", { name: "加入待选", exact: true })
     .first()
