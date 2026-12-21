@@ -178,7 +178,7 @@ function App() {
     (person) => person.id === view.currentAccount,
   );
   const pending =
-    view?.tasks.filter((task) => !["done", "failed"].includes(task.state))
+    view?.tasks.filter((task) => !task.once && !["done", "failed"].includes(task.state))
       .length ?? 0;
   const sections = view
     ? Object.values(view.sections).reduce(

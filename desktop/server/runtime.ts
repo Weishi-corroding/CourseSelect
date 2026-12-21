@@ -1327,6 +1327,7 @@ export class DesktopRuntime {
           (t) =>
             t.accountId === account.id &&
             t.mode !== "drop" &&
+            !t.once &&
             t.candidates.some(s => s.cttId === section.cttId) &&
             t.state !== "done",
         )
@@ -1346,7 +1347,7 @@ export class DesktopRuntime {
       if (account.applications?.courses.some(c => same(c, section))) fail("已申请该教学班，请在申请列表中查看，无需重复提交。");
       if (this.state.tasks.some(t => t.accountId === account.id && t.candidates.some(s => s.cttId === section.cttId || s.courseCode === section.courseCode) && ["pending", "uncertain", "captcha"].includes(t.state)))
         fail("该课程有待确认或待验证码的请求，请先处理已有记录。");
-      let task = this.state.tasks.find(t => t.accountId === account.id && t.mode !== "drop" && t.mode !== "upgrade" && t.candidates.length === 1 && t.section.cttId === section.cttId && ["paused", "failed"].includes(t.state));
+      let task = this.state.tasks.find(t => t.accountId === account.id && t.once && t.candidates.length === 1 && t.section.cttId === section.cttId && ["paused", "failed"].includes(t.state));
       if (!task) { task = this.task(account, section, "direct"); this.state.tasks.push(task); }
       Object.assign(task, { section, candidates: [section], mode: "direct", once: true, stopRequested: false, prerequisites: [] });
       delete task.scheduledAt;
@@ -1501,6 +1502,7 @@ export class DesktopRuntime {
     }
     if (path === "/desktop/task-mode") {
       const task = this.state.tasks.find(t => t.id === String(body.id)) ?? fail("任务不存在。");
+      if (task.once) fail("单次提交记录不能修改为监控任务，请通过加入待选建立计划。");
       if (body.mode !== "direct" && body.mode !== "pickup") fail("请选择抢课或捡漏模式。");
       if (task.mode === "drop" || task.mode === "upgrade" || !["paused", "failed"].includes(task.state) || task.scheduledAt || this.running.has(task.id)) fail("请先停止任务并处理未确认结果，再修改模式。");
       if (body.mode === "pickup" && task.candidates.some(s => !s.courseCode)) fail("捡漏需要完整课程代码。");
@@ -1516,6 +1518,7 @@ export class DesktopRuntime {
       );
       let tasks = this.state.tasks.filter((t) => ids.has(t.id));
       if (!tasks.length) fail("请选择需要启动的计划。");
+      if (tasks.some(t => t.once)) fail("单次提交记录不能启动监控，请通过加入待选建立计划。");
       if (body.mode !== undefined && body.mode !== "direct" && body.mode !== "pickup") fail("请选择抢课或捡漏模式。");
       if (tasks.some(t => this.state.tasks.some(other => other.id !== t.id && !ids.has(other.id) && other.accountId === t.accountId && (active(other) || this.running.has(other.id) || other.state === "captcha") && ((body.mode ?? t.mode) !== "direct" || other.mode !== "direct") && other.candidates.some(a => t.candidates.some(b => a.courseCode && a.courseCode === b.courseCode))))) fail("该课程已有任务运行，请先停止后再启动。");
       if (

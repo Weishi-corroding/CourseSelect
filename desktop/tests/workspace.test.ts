@@ -166,6 +166,13 @@ it("renders logs and exports without displaying stored secrets", async () => {
   );
   expect(action).toHaveBeenCalledWith("/desktop/export-logs");
 });
+it('excludes one-shot submission records from the pending plans list', async () => {
+  const snapshot = structuredClone(view);
+  snapshot.tasks[0].once = true;
+  const { el } = await page('tasks', snapshot);
+  expect(el.querySelector('[aria-label="选择任务 294277"]')).toBeNull();
+  expect(el.querySelectorAll('.task')).toHaveLength(0);
+});
 it("selects the official 2026 spring ID when starting a catalog fetch", async () => {
   vi.spyOn(window, "confirm").mockReturnValue(true);
   const { el, action } = await page("settings");

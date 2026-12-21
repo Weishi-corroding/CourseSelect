@@ -63,6 +63,8 @@ async function main() {
           }
           await page.getByRole('button', { name: '已选该班级', exact: true }).waitFor();
           assert.equal(await e.submitCount(), mode === 'captcha' ? 2 : 1);
+          await page.getByRole('button', { name: '任务工作台', exact: true }).click();
+          assert.equal(await page.locator('.task').count(), 0, 'one-shot selection must not create a pending plan');
           await page.close();
         } finally { await e.close(); }
       }

@@ -116,7 +116,7 @@ async function env() {
   const state = () => manager.dispatch<DesktopView>("/state");
   const plan = async (cttId = "101") => {
     await manager.dispatch("/plan", { cttId });
-    return (await state()).tasks.find((t) => t.candidates.some(s => s.cttId === cttId))!;
+    return (await state()).tasks.find((t) => !t.once && t.candidates.some(s => s.cttId === cttId))!;
   };
   const start = async (ids: string[], body = {}) =>
     manager.dispatch("/desktop/start-many", {
@@ -132,6 +132,23 @@ async function env() {
   return { manager, host, fetch, state, plan, start, run };
 }
 describe("desktop parity engine", () => {
+  it('keeps one-shot submissions separate from explicit plans and never starts them as monitors', async () => {
+    const e = await env(), before = await e.state();
+    select.mockResolvedValue({ success: false, msg: '选课未开放' });
+    await e.manager.dispatch('/select', { cttId: '101', termId: before.termId, confirm: true });
+    let state = await e.state();
+    expect(state.tasks.filter(t => !t.once)).toHaveLength(0);
+    expect(state.tasks[0]).toMatchObject({ once: true, state: 'paused', message: '选课未开放' });
+    await expect(e.start([state.tasks[0].id])).rejects.toThrow('单次提交记录');
+    const plan = await e.plan('101');
+    state = await e.state();
+    expect(state.tasks.filter(t => !t.once)).toHaveLength(1);
+    expect(plan.once).not.toBe(true);
+    const snapshot = structuredClone(plan);
+    await e.manager.dispatch('/select', { cttId: '101', termId: before.termId, confirm: true });
+    expect((await e.state()).tasks.find(t => t.id === plan.id)).toEqual(snapshot);
+    expect(select).toHaveBeenCalledTimes(2);
+  });
   it.each([{ success: false, msg: '选课未开放' }, { success: false, message: '不在选课时间内' }])('shows the academic rejection message verbatim', async response => {
     const e = await env(), task = await e.plan();
     select.mockResolvedValue(response);

@@ -66,7 +66,7 @@ export default function Workspace({
   }, [view.settings.interval, view.settings.concurrency]);
   const account = view.accounts.find((a) => a.id === view.currentAccount);
   const tasks = view.tasks.filter(
-    (t) => !t.groupedInto && (allAccounts || t.accountId === view.currentAccount),
+    (t) => !t.once && !t.groupedInto && (allAccounts || t.accountId === view.currentAccount),
   );
   const ids = tasks.filter((t) => checked.has(t.id)).map((t) => t.id);
   const toggle = (
