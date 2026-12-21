@@ -1,5 +1,9 @@
 # course.wishsite.xyz
 
+2026-12-21 已部署 WebProxy 分支提交 `119f1a6`，版本目录 `/opt/courseselect/releases/20261221-230129-119f1a6`。发布包括智能排课与手机课表改进、任务右侧独立模式菜单、同课程候选合并捡漏、默认加密保存密码、手机号/身份证号登录别名、真实学号查询与网络错误说明；选课明确拒绝时直接展示教务返回的 `msg/message`。不包含直连登录、登录链路下拉菜单或直连会话支持；本地桌面工作区保留这些改动。
+
+验收：桌面 138 项、共享模块 57 项、Python 25 项回归及开发/生产模式共 20 项浏览器检查通过，两端类型检查和生产构建通过。服务器逐文件校验及隔离预检通过，读取 1643 门课程、2997 个教学班。公网健康 200，首页登录跳转 303，未登录业务接口 401；既有 CAS 保护、服务器加密数据与 SSH 出口配置保留。备份 `/opt/courseselect/backups/20261221-230129-119f1a6` 包含原应用指针、环境、systemd 配置与持久化数据；原版本为 `/opt/courseselect/releases/20261212-123058-44fdd80`。发布未发送企业微信验证码或执行真实选退课。
+
 2026-12-07 出口修复：学校 WebProxy 拒绝公网服务器直连（HTTP 403），已复用现有 Zhihu/XxtSign SSH 出口。公网服务器新增 `courseselect.service.d/egress.conf` 并重启选课服务，启用 Node.js 24 的环境代理；出口机 CONNECT 代理仅新增精确的 `webproxy.dhu.edu.cn:443`。直连学校 CAS/JW 及无关域名仍被代理拒绝，学习通和知乎现有 CONNECT 测试通过。匿名实网检查 2 个请求、5 项断言通过，退出码 0；服务器相同环境的隔离账号实测密码验证通过并进入企业微信 MFA，未自动发码、未写生产会话、未提交选退课。公网健康、现有 CAS 访问保护及各服务正常。
 
 出口机修改前的代理文件备份为 `/root/xxtsign-egress-backup-20261207-173822/proxy.py`；公网服务配置备份为 `/opt/courseselect/backups/egress-20261207-174016/`。回滚时恢复代理文件并重启出口代理，移除此次新增的选课服务 `egress.conf`，执行 `systemctl daemon-reload` 和 `systemctl restart courseselect`。此次未切换应用版本或变更持久化数据。链路及复测见 [WebProxy 说明](WEBPROXY.md#生产服务器出口)。
