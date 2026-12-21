@@ -42,7 +42,7 @@ interface Account {
 }
 interface Settings {
   interval: number;
-  concurrency: number;
+  pickupInterval: number;
   theme: "dark" | "light";
   pushToken: string;
 }
@@ -162,7 +162,7 @@ export class DesktopRuntime {
         drops: {},
         settings: {
           interval: 0.5,
-          concurrency: 6,
+          pickupInterval: 0.5,
           theme: "light",
           pushToken: "",
         },
@@ -175,11 +175,13 @@ export class DesktopRuntime {
       );
       this.state.settings = {
         interval: 0.5,
-        concurrency: 6,
+        pickupInterval: 0.5,
         theme: "light",
         pushToken: "",
         ...saved?.settings,
       };
+      this.state.settings.pickupInterval = saved?.settings?.pickupInterval ?? saved?.settings?.interval ?? 0.5;
+      delete (this.state.settings as Settings & { concurrency?: number }).concurrency;
       const bundledInfo = {
         termId: 89,
         termName: semesterName(89),
@@ -292,7 +294,7 @@ export class DesktopRuntime {
       background: true,
       settings: {
         interval: this.state.settings.interval,
-        concurrency: this.state.settings.concurrency,
+        pickupInterval: this.state.settings.pickupInterval,
         theme: this.state.settings.theme,
         pushConfigured: !!this.state.settings.pushToken,
       },
@@ -452,7 +454,7 @@ export class DesktopRuntime {
       mode,
       kind: mode === "upgrade" ? "upgrade" : "select",
       state: "paused",
-      interval: this.state.settings.interval,
+      interval: mode === "pickup" || mode === "upgrade" ? this.state.settings.pickupInterval : this.state.settings.interval,
       nextAt: this.now(),
       attempts: 0,
       updatedAt: this.now(),
@@ -858,7 +860,6 @@ export class DesktopRuntime {
         delete task.scheduledAt;
         await this.save();
       }
-      if (this.running.size >= this.state.settings.concurrency) break;
       if (
         !active(task) ||
         task.groupedInto ||
@@ -963,19 +964,19 @@ export class DesktopRuntime {
     }
     if (path === "/desktop/settings") {
       const interval = Number(body.interval ?? this.state.settings.interval),
-        concurrency = Number(
-          body.concurrency ?? this.state.settings.concurrency,
+        pickupInterval = Number(
+          body.pickupInterval ?? this.state.settings.pickupInterval,
         );
       if (
         !Number.isFinite(interval) ||
         interval < 0.1 ||
         interval > 300 ||
-        !Number.isInteger(concurrency) ||
-        concurrency < 1 ||
-        concurrency > 64
+        !Number.isFinite(pickupInterval) ||
+        pickupInterval < 0.1 ||
+        pickupInterval > 300
       )
-        fail("间隔为 0.1–300 秒，并发数为 1–64。");
-      Object.assign(this.state.settings, { interval, concurrency });
+        fail("抢课间隔和捡漏间隔均为 0.1–300 秒。");
+      Object.assign(this.state.settings, { interval, pickupInterval });
       if (body.theme === "dark" || body.theme === "light")
         this.state.settings.theme = body.theme;
       if (typeof body.pushToken === "string") {
@@ -1561,8 +1562,9 @@ export class DesktopRuntime {
       )
         fail("该候选所属分组仍在运行，请先停止分组。");
       const interval = Number(body.interval ?? this.state.settings.interval);
-      if (!Number.isFinite(interval) || interval < 0.1 || interval > 300)
-        fail("间隔为 0.1–300 秒。");
+      const pickupInterval = Number(body.pickupInterval ?? this.state.settings.pickupInterval);
+      if (![interval, pickupInterval].every(value => Number.isFinite(value) && value >= 0.1 && value <= 300))
+        fail("抢课间隔和捡漏间隔均为 0.1–300 秒。");
       const scheduledAt = body.scheduledAt
         ? Date.parse(String(body.scheduledAt))
         : undefined;
@@ -1612,7 +1614,7 @@ export class DesktopRuntime {
         task.stopRequested = false;
         task.failures = 0;
         task.state = task.groupedInto ? "paused" : "watching";
-        task.interval = interval;
+        task.interval = task.mode === "pickup" || task.mode === "upgrade" ? pickupInterval : interval;
         task.nextAt = this.now();
         task.scheduledAt = scheduledAt;
         task.prerequisites =
@@ -1628,7 +1630,7 @@ export class DesktopRuntime {
             : "已启动。";
       }
       this.log(
-        `已${scheduledAt ? "定时" : ""}启动 ${tasks.length} 项计划，模式 ${body.mode ?? tasks[0].mode}，并发 ${this.state.settings.concurrency}。`,
+        `已${scheduledAt ? "定时" : ""}启动 ${tasks.length} 项计划，按任务模式执行，抢课间隔 ${interval} 秒，捡漏间隔 ${pickupInterval} 秒。`,
       );
       return;
     }

@@ -35,7 +35,7 @@ export default function Workspace({
   const [time, setTime] = useState(""),
     [old, setOld] = useState("");
   const [interval, setInterval] = useState(view.settings.interval),
-    [concurrency, setConcurrency] = useState(view.settings.concurrency),
+    [pickupInterval, setPickupInterval] = useState(view.settings.pickupInterval),
     [pushToken, setPushToken] = useState("");
   const [name, setName] = useState(""),
     [username, setUsername] = useState(""),
@@ -62,8 +62,8 @@ export default function Workspace({
   }, [page, logFilter, view.logs]);
   useEffect(() => {
     setInterval(view.settings.interval);
-    setConcurrency(view.settings.concurrency);
-  }, [view.settings.interval, view.settings.concurrency]);
+    setPickupInterval(view.settings.pickupInterval);
+  }, [view.settings.interval, view.settings.pickupInterval]);
   const account = view.accounts.find((a) => a.id === view.currentAccount);
   const tasks = view.tasks.filter(
     (t) => !t.once && !t.groupedInto && (allAccounts || t.accountId === view.currentAccount),
@@ -82,14 +82,15 @@ export default function Workspace({
   async function start() {
     if (
       !window.confirm(
-        `确认${time ? "定时" : "立即"}启动所选 ${ids.length} 项计划？\n按各任务设置的模式执行，间隔 ${interval} 秒，并发 ${concurrency}。\n所选退课计划会先执行，全部确认后才开始该账号的选课。升级可能失去旧课。`,
+        `确认${time ? "定时" : "立即"}启动所选 ${ids.length} 项计划？\n按各任务设置的模式执行，抢课间隔 ${interval} 秒，捡漏间隔 ${pickupInterval} 秒。\n所选退课计划会先执行，全部确认后才开始该账号的选课。升级可能失去旧课。`,
       )
     )
       return;
-    if (!(await act("/desktop/settings", { interval, concurrency }))) return;
+    if (!(await act("/desktop/settings", { interval, pickupInterval }))) return;
     await act("/desktop/start-many", {
       ids,
       interval,
+      pickupInterval,
       ...(time ? { scheduledAt: time + "+08:00" } : {}),
       confirm: true,
     });
@@ -113,7 +114,7 @@ export default function Workspace({
           <div>
             <h2>任务工作台</h2>
             <p>
-              当前并发 {view.running} / {view.settings.concurrency} ·
+              当前并发 {view.running} ·
               所有任务与定时按选课人保存
             </p>
           </div>
@@ -200,9 +201,9 @@ export default function Workspace({
         <div className="work-card task-execution">
           <div className="work-row">
             <label>
-              间隔（秒）
+              抢课间隔（秒）
               <input
-                aria-label="任务间隔"
+                aria-label="抢课间隔"
                 type="number"
                 min="0.1"
                 max="300"
@@ -212,14 +213,15 @@ export default function Workspace({
               />
             </label>
             <label>
-              并发上限
+              捡漏间隔（秒）
               <input
-                aria-label="并发上限"
+                aria-label="捡漏间隔"
                 type="number"
-                min="1"
-                max="64"
-                value={concurrency}
-                onChange={(e) => setConcurrency(Number(e.target.value))}
+                min="0.1"
+                max="300"
+                step="0.1"
+                value={pickupInterval}
+                onChange={(e) => setPickupInterval(Number(e.target.value))}
               />
             </label>
             <label>
@@ -575,7 +577,7 @@ export default function Workspace({
           <h3>运行与通知</h3>
           <div className="work-row">
             <label>
-              默认间隔（秒）
+              默认抢课间隔（秒）
               <input
                 type="number"
                 min="0.1"
@@ -585,18 +587,19 @@ export default function Workspace({
               />
             </label>
             <label>
-              并发上限
+              捡漏间隔（秒）
               <input
                 type="number"
-                min="1"
-                max="64"
-                value={concurrency}
-                onChange={(e) => setConcurrency(Number(e.target.value))}
+                min="0.1"
+                max="300"
+                step="0.1"
+                value={pickupInterval}
+                onChange={(e) => setPickupInterval(Number(e.target.value))}
               />
             </label>
             <button
               onClick={() =>
-                void act("/desktop/settings", { interval, concurrency })
+                void act("/desktop/settings", { interval, pickupInterval })
               }
             >
               保存运行设置

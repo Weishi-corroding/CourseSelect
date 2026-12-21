@@ -40,7 +40,7 @@ export interface DesktopView extends CourseSelectView {
   }[];
   settings: {
     interval: number;
-    concurrency: number;
+    pickupInterval: number;
     theme: "dark" | "light";
     pushConfigured: boolean;
   };

@@ -132,6 +132,30 @@ async function env() {
   return { manager, host, fetch, state, plan, start, run };
 }
 describe("desktop parity engine", () => {
+  it('uses independent direct retry and pickup polling intervals in a mixed batch', async () => {
+    const e = await env();
+    await e.manager.dispatch('/desktop/settings', { interval: 0.2, pickupInterval: 2 });
+    const pickup = await e.plan('101'), direct = await e.plan('201');
+    await e.manager.dispatch('/desktop/task-mode', { id: direct.id, mode: 'direct' });
+    available.mockResolvedValue([{ cttId: '101', maxCnt: 30, enrollCnt: 30 }]);
+    select.mockResolvedValue({ success: false, msg: '尚未开放' });
+    await e.manager.dispatch('/desktop/start-many', { ids: [pickup.id, direct.id], confirm: true });
+    expect((await e.state()).tasks.map(t => t.interval)).toEqual([2, 0.2]);
+    await e.run();
+    time += 250;
+    await e.run();
+    expect(available).toHaveBeenCalledTimes(1);
+    expect(select).toHaveBeenCalledTimes(2);
+    expect(select.mock.calls.every(call => call[0] === '201')).toBe(true);
+  });
+  it('migrates legacy settings to a pickup interval and discards the saved cap', async () => {
+    const e = await env();
+    stored.settings.interval = 0.3; stored.settings.concurrency = 1; delete stored.settings.pickupInterval;
+    const state = await new DesktopRuntime(e.host, catalog()).dispatch<DesktopView>('/state');
+    expect(state.settings).toMatchObject({ interval: 0.3, pickupInterval: 0.3 });
+    expect(state.settings).not.toHaveProperty('concurrency');
+    await expect(e.manager.dispatch('/desktop/settings', { pickupInterval: 0 })).rejects.toThrow('捡漏间隔');
+  });
   it('keeps one-shot submissions separate from explicit plans and never starts them as monitors', async () => {
     const e = await env(), before = await e.state();
     select.mockResolvedValue({ success: false, msg: '选课未开放' });
@@ -456,7 +480,7 @@ describe("desktop parity engine", () => {
     await e.run();
     expect(select).toHaveBeenCalledTimes(2);
   });
-  it("bounds parallel direct workers while allowing distinct courses in the same account", async () => {
+  it("starts all eligible direct workers without applying a legacy concurrency cap", async () => {
     const e = await env();
     await e.manager.dispatch("/desktop/settings", { concurrency: 2 });
     const tasks = await Promise.all(["101", "201", "301"].map(e.plan));
@@ -475,15 +499,11 @@ describe("desktop parity engine", () => {
       { mode: "direct" },
     );
     await e.manager.tick();
-    await vi.waitFor(() => expect(releases).toHaveLength(2));
-    expect(max).toBe(2);
+    await vi.waitFor(() => expect(releases).toHaveLength(3));
+    expect(max).toBe(3);
     releases.splice(0).forEach((r) => r());
     await e.manager.drain();
-    await e.manager.tick();
-    await vi.waitFor(() => expect(releases).toHaveLength(1));
-    releases[0]();
-    await e.manager.drain();
-    expect(max).toBe(2);
+    expect(max).toBe(3);
   });
   it("queries each course once for grouped pickup candidates and selects one winner", async () => {
     const e = await env(),
@@ -773,13 +793,13 @@ describe("desktop parity engine", () => {
     expect((await e.state()).tasks).toHaveLength(0);
     await e.manager.dispatch("/desktop/settings", {
       interval: 0.2,
-      concurrency: 8,
+      pickupInterval: 2,
       theme: "light",
     });
     const restarted = new DesktopRuntime(e.host, catalog());
     expect(
       (await restarted.dispatch<DesktopView>("/state")).settings,
-    ).toMatchObject({ interval: 0.2, concurrency: 8, theme: "light" });
+    ).toMatchObject({ interval: 0.2, pickupInterval: 2, theme: "light" });
     expect(await e.manager.exportLogs()).toContain("登录成功");
     await e.manager.dispatch("/desktop/clear-logs");
     expect(await e.manager.exportLogs()).toBe("");

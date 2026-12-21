@@ -4,13 +4,18 @@ test('merges teaching classes and saves a per-task borderless mode menu', async 
   const csrf = (await (await request.get('/api/bootstrap')).json()).csrf;
   const post = (path: string, data: unknown) => request.post('/api' + path, { headers: { 'x-csrf-token': csrf }, data });
   const response = await post('/desktop/account-save', { username: 'task-modes-fixture' });
-  const account = (await response.json()).people.find((a: { username: string }) => a.username === 'task-modes-fixture');
+  const initial = await response.json();
+  const account = initial.people.find((a: { username: string }) => a.username === 'task-modes-fixture');
   try {
+    await post('/desktop/settings', { interval: 0.2, pickupInterval: 2 });
     await post('/account', { id: account.id });
     await post('/plan', { cttId: '294277' });
     await post('/plan', { cttId: '294278' });
     await page.goto('/');
     await page.getByRole('button', { name: '任务工作台', exact: true }).click();
+    await expect(page.getByLabel('抢课间隔', { exact: true })).toHaveValue('0.2');
+    await expect(page.getByLabel('捡漏间隔', { exact: true })).toHaveValue('2');
+    await expect(page.getByLabel('并发上限', { exact: true })).toHaveCount(0);
     await expect(page.locator('.task')).toHaveCount(1);
     await expect(page.locator('.task')).toContainText('294278');
     const picker = page.getByLabel('任务启动模式 294277', { exact: true });
@@ -24,5 +29,8 @@ test('merges teaching classes and saves a per-task borderless mode menu', async 
     await page.getByRole('button', { name: '任务工作台', exact: true }).click();
     await expect(picker).toHaveValue('direct');
     await page.screenshot({ path: info.outputPath('task-mode.png') });
-  } finally { await post('/remove-account', { id: account.id }); }
+  } finally {
+    await post('/remove-account', { id: account.id });
+    await post('/desktop/settings', { interval: initial.settings.interval, pickupInterval: initial.settings.pickupInterval });
+  }
 });

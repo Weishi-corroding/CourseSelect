@@ -68,7 +68,7 @@ const view: DesktopView = {
   ],
   background: true,
   settings: {
-    concurrency: 6,
+    pickupInterval: 0.5,
     interval: 0.5,
     theme: "dark",
     pushConfigured: true,
@@ -102,6 +102,9 @@ it("shows full course/teacher/id labels and requires confirmation for batch star
   vi.spyOn(window, "confirm").mockReturnValue(true);
   const { el, action } = await page("tasks");
   expect(el.textContent).toContain("数据结构 · 冯向阳 · 课程编号 294277");
+  expect(el.querySelector('[aria-label="并发上限"]')).toBeNull();
+  expect(el.querySelector('[aria-label="抢课间隔"]')).not.toBeNull();
+  expect(el.querySelector('[aria-label="捡漏间隔"]')).not.toBeNull();
   await click(el.querySelector('[aria-label="选择任务 294277"]')!);
   await click(
     [...el.querySelectorAll("button")].find(
