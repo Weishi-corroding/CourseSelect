@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { DesktopView, DesktopTask } from "../shared/types";
 import { semesterName, semesters } from "../../typescript/src/semester";
 import WebProxyVerification from "../../typescript/src/WebProxyVerification";
@@ -51,6 +51,15 @@ export default function Workspace({
     image: string;
     code: string;
   }>();
+  const logsRef = useRef<HTMLDivElement>(null);
+  const followLogs = useRef(true);
+  useLayoutEffect(() => {
+    if (page === "logs") followLogs.current = true;
+  }, [page, logFilter]);
+  useLayoutEffect(() => {
+    if (page === "logs" && followLogs.current && logsRef.current)
+      logsRef.current.scrollTop = logsRef.current.scrollHeight;
+  }, [page, logFilter, view.logs]);
   useEffect(() => {
     setInterval(view.settings.interval);
     setConcurrency(view.settings.concurrency);
@@ -751,7 +760,10 @@ export default function Workspace({
           </button>
         </div>
       </div>
-      <div className="logs" role="log">
+      <div className="logs" role="log" ref={logsRef} onScroll={event => {
+        const element = event.currentTarget;
+        followLogs.current = element.scrollHeight - element.scrollTop - element.clientHeight <= 32;
+      }}>
         {view.logs
           .filter((l) => l.message.includes(logFilter))
           .slice(-500)
