@@ -105,6 +105,7 @@ export const desktopRoutes = new Set([
   "/desktop/start-many",
   "/desktop/task-mode",
   "/desktop/remove-many",
+  "/desktop/clear-successful",
   "/desktop/drop-plan",
   "/desktop/upgrade-plan",
   "/desktop/clear-logs",
@@ -1155,6 +1156,20 @@ export class DesktopRuntime {
       }
       this.fetchStop = true;
       this.log("已停止全部任务和定时启动。");
+      return;
+    }
+    if (path === "/desktop/clear-successful") {
+      const accountId = body.allAccounts === true ? undefined : String(body.accountId ?? this.state.currentAccount);
+      if (accountId !== undefined) this.account(accountId);
+      const removed = new Set(this.state.tasks.filter(task =>
+        !task.once && task.state === "done" && !this.running.has(task.id) &&
+        (accountId === undefined || task.accountId === accountId) &&
+        !this.state.tasks.some(child => child.groupedInto === task.id && child.state !== "done")
+      ).map(task => task.id));
+      for (const task of this.state.tasks)
+        task.prerequisites = task.prerequisites.filter(id => !removed.has(id));
+      this.state.tasks = this.state.tasks.filter(task => !removed.has(task.id));
+      this.log(`已清除 ${removed.size} 项已成功任务。`);
       return;
     }
     if (path === "/desktop/fetch-stop") {

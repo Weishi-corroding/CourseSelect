@@ -276,6 +276,16 @@ export default function Workspace({
             >
               删除所选（Delete）
             </button>
+            <button
+              disabled={!tasks.some(task => task.state === "done")}
+              onClick={async () => {
+                const completed = new Set(tasks.filter(task => task.state === "done").map(task => task.id));
+                if (await act("/desktop/clear-successful", allAccounts ? { allAccounts: true } : { accountId: view.currentAccount }))
+                  setChecked(previous => new Set([...previous].filter(id => !completed.has(id))));
+              }}
+            >
+              清除已成功任务
+            </button>
           </div>
           <div
             className="task-list"

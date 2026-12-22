@@ -132,6 +132,43 @@ async function env() {
   return { manager, host, fetch, state, plan, start, run };
 }
 describe("desktop parity engine", () => {
+  it('clears completed plans in scope while preserving paused plans and one-shot records', async () => {
+    const e = await env(), completed = await e.plan('101');
+    await e.start([completed.id]); await e.run();
+    const paused = await e.plan('201');
+    let state = await e.state(); const first = state.currentAccount;
+    await e.manager.dispatch('/select', { cttId: '301', termId: state.termId, confirm: true });
+    await e.manager.dispatch('/login', { username: 'second', password: 'fixture-password' });
+    const other = await e.plan('102'); await e.start([other.id]); await e.run();
+    const before = await e.state(), submitted = select.mock.calls.length;
+    await e.manager.dispatch('/desktop/clear-successful', { accountId: first });
+    state = await e.state();
+    expect(state.tasks.some(task => task.id === completed.id)).toBe(false);
+    expect(state.tasks.some(task => task.id === paused.id)).toBe(true);
+    expect(state.tasks.some(task => task.id === other.id)).toBe(true);
+    expect(state.tasks.some(task => task.once && task.state === 'done')).toBe(true);
+    expect(state.accounts).toEqual(before.accounts);
+    expect(select).toHaveBeenCalledTimes(submitted);
+    await e.manager.dispatch('/desktop/clear-successful', { allAccounts: true });
+    expect((await e.state()).tasks.filter(task => !task.once && task.state === 'done')).toHaveLength(0);
+    await expect(e.manager.dispatch('/desktop/clear-successful', { accountId: 'unknown' })).rejects.toThrow();
+  });
+  it('keeps dependent plans runnable when their completed preparatory drop is cleared', async () => {
+    const e = await env(), plan = await e.plan('101');
+    await e.manager.dispatch('/desktop/drop-plan', { courseCode: current.courseCode, classNo: current.classNo });
+    const preparatory = (await e.state()).tasks.find(task => task.mode === 'drop')!;
+    select.mockResolvedValue({ success: false, msg: '选课未开放' });
+    await e.start([preparatory.id, plan.id], { mode: 'direct' });
+    await e.run(); await e.run();
+    await e.manager.dispatch('/desktop/clear-successful');
+    const state = await e.state();
+    expect(state.tasks.some(task => task.id === preparatory.id)).toBe(false);
+    expect(state.tasks.find(task => task.id === plan.id)?.prerequisites).toEqual([]);
+    const attempts = select.mock.calls.length;
+    time += 1000; await e.run();
+    expect(select.mock.calls.length).toBeGreaterThan(attempts);
+    expect((await e.state()).tasks.find(task => task.id === plan.id)?.state).toBe('watching');
+  });
   it('uses independent direct retry and pickup polling intervals in a mixed batch', async () => {
     const e = await env();
     await e.manager.dispatch('/desktop/settings', { interval: 0.2, pickupInterval: 2 });

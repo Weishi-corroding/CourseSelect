@@ -176,6 +176,17 @@ it('excludes one-shot submission records from the pending plans list', async () 
   expect(el.querySelector('[aria-label="选择任务 294277"]')).toBeNull();
   expect(el.querySelectorAll('.task')).toHaveLength(0);
 });
+it('clears successful tasks without selecting them and follows the current account scope', async () => {
+  const snapshot = structuredClone(view); snapshot.tasks[0].state = 'done';
+  const { el, action } = await page('tasks', snapshot);
+  const button = [...el.querySelectorAll('button')].find(button => button.textContent === '清除已成功任务')!;
+  expect(button.disabled).toBe(false);
+  await click(button);
+  expect(action).toHaveBeenCalledWith('/desktop/clear-successful', { accountId: 'a' });
+  const all = [...el.querySelectorAll('label')].find(label => label.textContent?.includes('显示所有选课人'))!.querySelector('input')!;
+  await click(all); await click(button);
+  expect(action).toHaveBeenLastCalledWith('/desktop/clear-successful', { allAccounts: true });
+});
 it("selects the official 2026 spring ID when starting a catalog fetch", async () => {
   vi.spyOn(window, "confirm").mockReturnValue(true);
   const { el, action } = await page("settings");
