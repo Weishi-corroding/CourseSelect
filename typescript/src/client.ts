@@ -22,11 +22,13 @@ export class AcademicClient {
   private academicStudentNo?: string;
   private authReferrer = WEBPROXY + '/';
   private mfa?: { username: string; appId: string; appUrl: string; expiresAt: number; resendAt: number; sent: boolean };
-  constructor(fetcher: typeof fetch, snapshot?: SerializedCookieJar) {
-    // Direct CAS/JW cookies cannot authenticate WebProxy and must never be reused.
-    this.jar = snapshot ? CookieJar.deserializeSync({ ...snapshot, cookies: snapshot.cookies.filter(c => c.domain === 'webproxy.dhu.edu.cn') }) : new CookieJar();
+  constructor(fetcher: typeof fetch, snapshot?: SerializedCookieJar, readonly connectionMode: 'webproxy' | 'direct' = 'webproxy') {
+    this.authReferrer = connectionMode === 'direct' ? CAS + '/' : WEBPROXY + '/';
+    this.jar = snapshot ? CookieJar.deserializeSync({ ...snapshot, cookies: snapshot.cookies.filter(c => connectionMode === 'webproxy'
+      ? c.domain === 'webproxy.dhu.edu.cn' : ['cas.dhu.edu.cn', 'jwgl.dhu.edu.cn'].includes(String(c.domain ?? ''))) }) : new CookieJar();
     this.wire = makeFetchCookie(fetcher, this.jar);
   }
+  async close() { this.mfa = undefined; }
   snapshot() { const value = this.jar.serializeSync(); if (!value) throw new CourseSelectError('ACADEMIC_STORAGE', '无法保存教务会话。'); return value; }
   challenge(): LoginChallenge | undefined {
     if (!this.mfa) return;
@@ -39,6 +41,10 @@ export class AcademicClient {
   }
   private proxy(value: string) {
     officialUrl(value);
+    if (this.connectionMode === 'direct') {
+      if (![CAS, JW].includes(new URL(value).origin)) throw new CourseSelectError('ACADEMIC_REDIRECT', '直连模式仅支持学校认证与教务地址。');
+      return value;
+    }
     try { return webproxyUrl(value, this.routing?.key, this.routing?.iv); }
     catch { throw new CourseSelectError('ACADEMIC_REDIRECT', 'WebProxy 地址或路由参数无效。'); }
   }
@@ -48,7 +54,7 @@ export class AcademicClient {
       let response: Response;
       try {
         response = await this.wire(url, { ...init, method: verb, body, redirect: 'manual', signal: AbortSignal.timeout(65000),
-          headers: { 'User-Agent': UA, Accept: 'application/json, text/plain, */*', 'Accept-Language': 'zh-CN,zh;q=0.9', Origin: WEBPROXY, Referer: this.authReferrer, ...init.headers } });
+          headers: { 'User-Agent': UA, Accept: 'application/json, text/plain, */*', 'Accept-Language': 'zh-CN,zh;q=0.9', Origin: this.connectionMode === 'direct' ? CAS : WEBPROXY, Referer: this.authReferrer, ...init.headers } });
       } catch (error) {
         if (error instanceof CourseSelectError) throw error;
         const cause = error instanceof Error ? (error as Error & { cause?: { code?: string } }).cause : undefined;
@@ -57,7 +63,7 @@ export class AcademicClient {
         const timeout = error instanceof Error && ['TimeoutError', 'AbortError'].includes(error.name);
         if (error instanceof TypeError || timeout || code && reasons[code]) {
           const host = new URL(url).hostname;
-          const target = 'WebProxy';
+          const target = this.connectionMode === 'webproxy' ? 'WebProxy' : host === new URL(JW).hostname ? '直连教务' : '直连统一认证';
           const reason = timeout ? '请求超时' : code && reasons[code] || '网络请求失败';
           throw new CourseSelectError('ACADEMIC_NETWORK', `${target}${reason}（${host}${code && reasons[code] ? '，' + code : ''}），请检查当前网络、VPN或代理。`);
         }
@@ -80,8 +86,8 @@ export class AcademicClient {
     this.mfa = undefined;
     this.academicStudentNo = undefined;
     await this.jar.removeAllCookies();
-    this.authReferrer = (await this.request(WEBPROXY + '/login')).url;
-    const app = 'webproxy443';
+    if (this.connectionMode === 'webproxy') this.authReferrer = (await this.request(WEBPROXY + '/login')).url;
+    const app = this.connectionMode === 'direct' ? 'gateway' : 'webproxy443';
     const policy = await (await this.request(`${CAS}/esc-sso/authn/policy?${new URLSearchParams({ _: String(Date.now()), app })}`)).json();
     const parameter = policy?.data?.param;
     if (typeof parameter?.publicKey !== 'string' || typeof parameter.publicKeyId !== 'string') throw new CourseSelectError('ACADEMIC_LOGIN_PROTOCOL', '无法读取统一认证登录策略。');
@@ -90,6 +96,10 @@ export class AcademicClient {
     const result = await (await this.request(`${CAS}/esc-sso/authn/login?_=${Date.now()}`, { method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ authType: 'webLocalAuth', dataField: { username, password: encrypted, publicKeyId: parameter.publicKeyId }, extendField: { app } }) })).json();
     this.authResult(result);
+    if (this.connectionMode === 'direct') {
+      await this.finishLogin();
+      return;
+    }
     const handoff = await this.followAuth(result?.data?.redirect);
     this.authReferrer = handoff.url;
     if (handoff.url.includes('/login/mfaLogin.html')) {
@@ -134,10 +144,13 @@ export class AcademicClient {
     this.mfa = undefined;
   }
   private async finishLogin() {
-    const info = await (await this.request(WEBPROXY + '/user/info')).json();
-    if (typeof info.username !== 'string' || !info.username.trim() || typeof info.wrdvpnKey !== 'string' || typeof info.wrdvpnIV !== 'string') throw new CourseSelectError('ACADEMIC_LOGIN', 'WebProxy 门户会话未建立。');
-    this.routing = { key: info.wrdvpnKey, iv: info.wrdvpnIV };
-    await this.request(CAS + '/esc-sso/login?' + new URLSearchParams({ service: JW + '/dhu/casLogin' }));
+    if (this.connectionMode === 'webproxy') {
+      const info = await (await this.request(WEBPROXY + '/user/info')).json();
+      if (typeof info.username !== 'string' || !info.username.trim() || typeof info.wrdvpnKey !== 'string' || typeof info.wrdvpnIV !== 'string') throw new CourseSelectError('ACADEMIC_LOGIN', 'WebProxy 门户会话未建立。');
+      this.routing = { key: info.wrdvpnKey, iv: info.wrdvpnIV };
+    }
+    const handoff = await this.request(CAS + '/esc-sso/login?' + new URLSearchParams({ service: JW + '/dhu/casLogin' }));
+    if (this.connectionMode === 'direct' && handoff.url.includes('/login/')) throw new CourseSelectError('ACADEMIC_VERIFICATION', '直连认证需要额外验证，请在学校官方入口完成后重试，或选择 WebProxy 登录。');
     await this.readStudentIdentity();
   }
   private async readStudentIdentity() {
@@ -153,7 +166,7 @@ export class AcademicClient {
   }
   private async post(path: string, fields: URLSearchParams, mutation = false, referrerPath?: string) {
     const response = await this.request(JW + path, { method: 'POST', body: fields,
-      headers: { Origin: WEBPROXY, Referer: this.proxy(JW + (referrerPath ?? (path.includes('cancelSC') || path.includes('initSelCourses') ? '/dhu/selectcourse/toSSC' : '/dhu/selectcourse/toSCC'))), 'X-Requested-With': 'XMLHttpRequest' } }, !mutation);
+      headers: { Origin: this.connectionMode === 'direct' ? JW : WEBPROXY, Referer: this.proxy(JW + (referrerPath ?? (path.includes('cancelSC') || path.includes('initSelCourses') ? '/dhu/selectcourse/toSSC' : '/dhu/selectcourse/toSCC'))), 'X-Requested-With': 'XMLHttpRequest' } }, !mutation);
     if (mutation && [301, 302, 303, 307, 308].includes(response.status)) throw new CourseSelectError('ACADEMIC_UNCERTAIN', '提交后返回跳转，结果尚未确认；请先查询已选课程。');
     const text = await response.text();
     if (/cas\.dhu\.edu\.cn|\/dhu\/casLogin|^\s*(?:<!doctype html|<html)/i.test(text)) throw new CourseSelectError('ACADEMIC_SESSION', '教务登录已过期，请重新登录。');

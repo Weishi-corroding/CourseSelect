@@ -402,6 +402,7 @@ export async function createBackend(options: ServiceOptions) {
         Promise.all(pool.all().map(entry => entry.runtime.drain())),
         new Promise((resolve) => setTimeout(resolve, 3000).unref()),
       ]);
+      await Promise.all(pool.all().map(entry => entry.close()));
       server.closeAllConnections();
       await new Promise<void>((resolve) => server.close(() => resolve()));
       await vite?.close();

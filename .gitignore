@@ -58,6 +58,7 @@ Thumbs.db
 
 # Keep regression tests reviewable
 !desktop/tests/
+!desktop/vpn/test_*.py
 !typescript/tests/
 !tests/
 /tests/*

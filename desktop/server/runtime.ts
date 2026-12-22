@@ -1,9 +1,10 @@
 import { CookieJar, type SerializedCookieJar } from "tough-cookie";
 import { AcademicClient, CourseSelectError } from "../../typescript/src/client";
 import { hasWebProxySession } from "../../typescript/src/webproxy";
+import { VpnAcademicClient, type VpnProvider } from "./vpn";
 import { selectionResult, selectionMessage } from "../../typescript/src/parser";
 import { rememberApplications, applicationView, withdrawApplication, type ApplicationDropLedger } from "../../typescript/src/applications";
-import type { ApplicationSnapshot } from "../../typescript/src/types";
+import type { ApplicationSnapshot, ConnectionMode } from "../../typescript/src/types";
 import { bundledCatalog, catalogMeta } from "../../typescript/src/snapshot";
 import { validateSemester } from "../../typescript/src/timetable";
 import { semesterName } from "../../typescript/src/semester";
@@ -29,6 +30,7 @@ import type {
 import type { Mode, DesktopTask, DesktopView, Log } from "../shared/types";
 export type { Mode, DesktopTask, DesktopView, Log } from "../shared/types";
 interface Account {
+  connectionMode?: ConnectionMode;
   id: string;
   name: string;
   username: string;
@@ -67,6 +69,8 @@ const fail = (message: string): never => {
   throw new CourseSelectError("ACADEMIC_INPUT", message);
 };
 const id = () => crypto.randomUUID();
+const courseLogLabel = (section: Pick<Section, "courseName" | "cttId">) =>
+  `${section.courseName?.trim() || "未知课程"} (${section.cttId || "编号未提供"})`;
 const active = (task: DesktopTask) =>
   task.state === "watching" && !task.stopRequested;
 const same = (a: SelectedCourse, b: Section | SelectedCourse) =>
@@ -133,7 +137,7 @@ export class DesktopRuntime {
     recordedAt: catalogMeta.recordedAt,
   };
   constructor(
-    private host: Host,
+    private host: Host & { vpn?: VpnProvider },
     private initialCatalog = bundledCatalog(),
   ) {
     this.now = host.now ?? Date.now;
@@ -207,7 +211,8 @@ export class DesktopRuntime {
       this.state.catalogRevision = catalogMeta.revision;
       for (const account of this.state.accounts) {
         account.name ||= account.username;
-        if (!hasWebProxySession(account.cookies)) account.expired = true;
+        account.connectionMode = account.connectionMode === "vpn" ? "vpn" : "webproxy";
+        if (account.connectionMode === "vpn" || !hasWebProxySession(account.cookies)) account.expired = true;
         if (
           account.timetable &&
           !account.selectedSemesters?.[String(account.timetable.termId)]
@@ -269,8 +274,10 @@ export class DesktopRuntime {
   }
   private view(): DesktopView {
     return structuredClone({
+      vpnAvailable: !!this.host.vpn,
       accounts: this.state.accounts.map((a) => ({
         id: a.id,
+        connectionMode: a.connectionMode ?? "webproxy",
         username:
           a.name === a.username ? a.username : `${a.name} (${a.username})`,
         savedPassword: !!a.password,
@@ -282,6 +289,7 @@ export class DesktopRuntime {
       })),
       people: this.state.accounts.map((a) => ({
         id: a.id,
+        connectionMode: a.connectionMode ?? "webproxy",
         name: a.name,
         username: a.username,
         savedPassword: !!a.password,
@@ -356,19 +364,37 @@ export class DesktopRuntime {
     if (!this.clients.has(account.id))
       this.clients.set(
         account.id,
-        new AcademicClient(this.host.fetch, account.cookies),
+        this.newClient(account, account.cookies),
       );
     return this.clients.get(account.id)!;
+  }
+  private newClient(account: Account, cookies?: SerializedCookieJar) {
+    if (account.connectionMode !== "vpn") return new AcademicClient(this.host.fetch, cookies);
+    if (!this.host.vpn) throw new CourseSelectError("ACADEMIC_VPN", "此服务器尚未启用 VPN 登录，请选择 WebProxy。");
+    return new VpnAcademicClient(this.host.vpn.account(account.id), cookies);
+  }
+  private async closeAccount(account: Account) {
+    const clients = new Set([this.clients.get(account.id), this.pendingLogins.get(account.id)]);
+    for (const client of clients) await client?.close();
+    this.clients.delete(account.id);
+    this.pendingLogins.delete(account.id);
+  }
+  async close() {
+    const clients = new Set([...this.clients.values(), ...this.pendingLogins.values()]);
+    await Promise.allSettled([...clients].map(client => client.close()));
+    this.clients.clear(); this.pendingLogins.clear();
+    await this.host.vpn?.close();
   }
   private async loginAccount(account: Account, password = account.password) {
     const pending = this.pendingLogins.get(account.id);
     if (pending?.challenge()) throw new CourseSelectError("ACADEMIC_MFA_REQUIRED", "请在账号页完成企业微信验证。");
+    await pending?.close();
     this.pendingLogins.delete(account.id);
     if (!password) fail("该账号未保存密码，请输入密码重新登录。");
     let login = this.logins.get(account.id);
     if (!login) {
       login = (async () => {
-        const client = new AcademicClient(this.host.fetch);
+        const client = this.newClient(account);
         account.expired = true;
         account.cookies = new CookieJar().serializeSync()!;
         this.clients.delete(account.id);
@@ -378,13 +404,13 @@ export class DesktopRuntime {
           if (error instanceof CourseSelectError && error.code === "ACADEMIC_MFA_REQUIRED") {
             this.pendingLogins.set(account.id, client);
             this.log(`${account.name}：密码已验证，请在账号页完成企业微信验证。`);
-          }
+          } else await client.close().catch(() => {});
           await this.save();
           throw error;
         }
         this.clients.set(account.id, client);
         account.expired = false;
-        this.log(`${account.name}：WebProxy 教务登录成功。`, "success");
+        this.log(`${account.name}：${account.connectionMode === "vpn" ? "VPN 直连" : "WebProxy"} 教务登录成功。`, "success");
         await this.save();
       })();
       this.logins.set(account.id, login);
@@ -404,6 +430,7 @@ export class DesktopRuntime {
     account: Account,
     operation: (client: AcademicClient) => Promise<T>,
   ): Promise<T> {
+    if (account.connectionMode === "vpn" && account.expired) await this.loginAccount(account);
     try {
       return await operation(this.client(account));
     } catch (error) {
@@ -653,7 +680,7 @@ export class DesktopRuntime {
     task.updatedAt = this.now();
     task.nextAt = this.now() + task.interval * 1000;
     this.log(
-      `${account.name} · ${task.section.courseName} (${task.section.cttId})：${task.message}`,
+      `${account.name} · ${courseLogLabel(task.section)}：${task.message}`,
       task.state === "done"
         ? "success"
         : task.state === "uncertain"
@@ -761,12 +788,12 @@ export class DesktopRuntime {
             }
             throw new CourseSelectError(
               "ACADEMIC_QUERY",
-              "教务提示已选，但未找到候选班级，请核对已选课程。",
+              selectionMessage(access) || "教务提示已选，但未找到候选班级，请核对已选课程。",
             );
           } else if (!access || access.success !== true)
             throw new CourseSelectError(
               "ACADEMIC_QUERY",
-              "课程选课权限检查未通过。",
+              selectionMessage(access) || "教务未返回课程选课权限检查的具体原因。",
             );
           if (!active(task)) return;
           task.checks = (task.checks ?? 0) + 1;
@@ -807,12 +834,12 @@ export class DesktopRuntime {
       if (task.state !== "pending" && task.state !== "uncertain")
         task.state = auth || task.stopRequested ? "paused" : "watching";
       task.message = auth
-        ? "WebProxy 登录需要验证，请在账号页完成登录后继续。"
+        ? `${account.connectionMode === "vpn" ? "VPN 直连" : "WebProxy"} 登录需要验证，请在账号页完成登录后继续。`
         : error instanceof CourseSelectError
           ? error.message
           : "读取失败，已退避等待重试。";
       this.log(
-        `${account.name} · ${task.section.cttId}：${task.message}`,
+        `${account.name} · ${courseLogLabel(task.section)}：${task.message}`,
         "error",
       );
     } finally {
@@ -846,7 +873,7 @@ export class DesktopRuntime {
         } else {
           task.message = "定时已触发。";
           this.log(
-            `定时启动：${task.section.courseName} (${task.section.cttId})`,
+            `定时启动：${courseLogLabel(task.section)}`,
           );
         }
         delete task.scheduledAt;
@@ -934,11 +961,16 @@ export class DesktopRuntime {
       if (this.logins.has(account.id)) fail("该账号正在验证，请稍候。");
       const client = this.pendingLogin(account);
       const login = (async () => {
-        await client.verifyLoginCode(String(body.code ?? ""));
-        this.clients.set(account.id, client);
-        this.pendingLogins.delete(account.id);
-        account.expired = false;
-        this.log(`${account.name}：WebProxy 教务登录成功。`, "success");
+        try {
+          await client.verifyLoginCode(String(body.code ?? ""));
+          this.clients.set(account.id, client);
+          this.pendingLogins.delete(account.id);
+          account.expired = false;
+          this.log(`${account.name}：${account.connectionMode === "vpn" ? "VPN 直连" : "WebProxy"} 教务登录成功。`, "success");
+        } catch (error) {
+          if (!client.challenge()) { this.pendingLogins.delete(account.id); await client.close().catch(() => {}); }
+          throw error;
+        }
       })();
       this.logins.set(account.id, login);
       try { await login; } finally { this.logins.delete(account.id); }
@@ -947,6 +979,7 @@ export class DesktopRuntime {
     if (path === "/login/cancel") {
       const account = this.account(String(body.accountId ?? this.state.currentAccount));
       if (this.logins.has(account.id)) fail("该账号正在验证，请稍候。");
+      await this.pendingLogins.get(account.id)?.close();
       this.pendingLogins.delete(account.id);
       return;
     }
@@ -991,6 +1024,9 @@ export class DesktopRuntime {
       let account = body.id
         ? this.account(String(body.id))
         : this.state.accounts.find((a) => a.username === username);
+      const connectionMode = body.connectionMode ?? account?.connectionMode ?? "webproxy";
+      if (connectionMode !== "webproxy" && connectionMode !== "vpn") fail("请选择 WebProxy 或 VPN 直连。");
+      if (connectionMode === "vpn" && !this.host.vpn) fail("此服务器尚未启用 VPN 登录，请选择 WebProxy。");
       if (account && this.logins.has(account.id)) fail("该账号正在登录或验证，请稍候再编辑。");
       if (
         account &&
@@ -1028,6 +1064,7 @@ export class DesktopRuntime {
         this.state.accounts.push(account);
       }
       if (account.username !== username) {
+        await this.closeAccount(account);
         account.cookies = new CookieJar().serializeSync()!;
         account.expired = true;
         account.selected = [];
@@ -1039,6 +1076,12 @@ export class DesktopRuntime {
         this.pendingLogins.delete(account.id);
         delete account.password;
       }
+      if ((account.connectionMode ?? "webproxy") !== connectionMode) {
+        await this.closeAccount(account);
+        account.cookies = new CookieJar().serializeSync()!;
+        account.expired = true;
+      }
+      account.connectionMode = connectionMode as ConnectionMode;
       account.name = name;
       account.username = username;
       if (body.remember === false) delete account.password;
@@ -1056,6 +1099,9 @@ export class DesktopRuntime {
       return;
     }
     if (path === "/desktop/login-many") {
+      const connectionMode = body.connectionMode;
+      if (connectionMode !== undefined && connectionMode !== "webproxy" && connectionMode !== "vpn") fail("请选择 WebProxy 或 VPN 直连。");
+      if (connectionMode === "vpn" && !this.host.vpn) fail("此服务器尚未启用 VPN 登录，请选择 WebProxy。");
       const ids = Array.isArray(body.accountIds)
         ? body.accountIds.map(String)
         : [this.state.currentAccount];
@@ -1063,8 +1109,15 @@ export class DesktopRuntime {
       // Validate the selected accounts before starting batch login.
       for (const account of accounts) {
         if (this.logins.has(account.id)) fail("所选账号正在登录或验证，请稍候再更新。");
+        if (connectionMode !== undefined && connectionMode !== (account.connectionMode ?? "webproxy") && this.state.tasks.some(t => t.accountId === account.id && (active(t) || this.running.has(t.id)))) fail("请先停止该账号的任务再切换登录链路。");
       }
       for (const account of accounts) {
+        if (connectionMode !== undefined && connectionMode !== (account.connectionMode ?? "webproxy")) {
+          await this.closeAccount(account);
+          account.connectionMode = connectionMode as ConnectionMode;
+          account.cookies = new CookieJar().serializeSync()!;
+          account.expired = true;
+        }
         try {
           await this.loginAccount(account);
         } catch (error) {
@@ -1096,6 +1149,7 @@ export class DesktopRuntime {
         )
       )
         fail("请先停止任务并回查未确认结果，再删除账号。");
+      await this.closeAccount(account);
       this.state.accounts = this.state.accounts.filter((a) => a !== account);
       this.state.tasks = this.state.tasks.filter(
         (t) => t.accountId !== account.id,
@@ -1655,7 +1709,7 @@ export class DesktopRuntime {
       task.state = "paused";
       task.stopRequested = true;
       task.message = "用户已核对上次未生效，等待重新确认启动。";
-      this.log(`人工核对并解除待确认：${task.section.cttId}`);
+      this.log(`人工核对并解除待确认：${this.account(task.accountId).name} · ${courseLogLabel(task.section)}`);
       return;
     }
     if (path === "/pause") {

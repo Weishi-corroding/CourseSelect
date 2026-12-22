@@ -5,13 +5,14 @@ import { DesktopRuntime } from './runtime';
 import { createVaultStore } from './vault';
 import { createServerCipher } from './cipher';
 import type { Notice } from '../shared/types';
+import { createBrokerCall, createVpnProvider } from './vpn';
 
 function managed(directory: string, override?: DesktopRuntime, authorize?: () => Promise<boolean>) {
   const storage = createVaultStore(directory, createServerCipher(directory));
   const notices: Notice[] = [];
   let sequence = 0;
   let blocked = false;
-  const pause = async () => { if (!blocked) { blocked = true; await runtime.dispatch('/stop-all'); } };
+  const pause = async () => { if (!blocked) { blocked = true; await runtime.dispatch('/stop-all'); await vpn?.close().catch(() => {}); } };
   const permitted = async () => {
     const allowed = !authorize || await authorize().catch(() => false);
     if (!allowed) await pause(); else blocked = false;
@@ -21,10 +22,14 @@ function managed(directory: string, override?: DesktopRuntime, authorize?: () =>
     if (!await permitted()) throw new Error('统一账号已到期、停用或无课程权限，任务已停止。');
     return globalThis.fetch(input, init);
   };
-  const runtime = override ?? new DesktopRuntime({ storage, fetch: guardedFetch,
+  const broker = !override && process.env.COURSESELECT_VPN_SOCKET ? createBrokerCall(process.env.COURSESELECT_VPN_SOCKET) : undefined;
+  const vpn = broker ? createVpnProvider(directory, broker.call, permitted) : undefined;
+  const runtime = override ?? new DesktopRuntime({ storage, fetch: guardedFetch, vpn,
     notify: async value => { notices.push({ id: ++sequence, title: value.title, body: value.body }); if (notices.length > 100) notices.shift(); },
   });
-  return { directory, storage, runtime, notices, permitted, get cursor() { return sequence; } };
+  return { directory, storage, runtime, notices, permitted,
+    async close() { try { await runtime.close(); } finally { broker?.close(); } },
+    get cursor() { return sequence; } };
 }
 
 export function createRuntimePool(directory: string, central: boolean, override?: DesktopRuntime, authorize?: (id:string) => Promise<boolean>) {

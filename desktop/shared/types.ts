@@ -30,6 +30,7 @@ export interface Log {
   message: string;
 }
 export interface DesktopView extends CourseSelectView {
+  vpnAvailable?: boolean;
   catalogInfo: { termId: number; termName: string; recordedAt: string };
   tasks: DesktopTask[];
   people: {
@@ -38,6 +39,7 @@ export interface DesktopView extends CourseSelectView {
     username: string;
     savedPassword: boolean;
     signedIn: boolean;
+    connectionMode?: import("../../typescript/src/types").ConnectionMode;
   }[];
   settings: {
     interval: number;

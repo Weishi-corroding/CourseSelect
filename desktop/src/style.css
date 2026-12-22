@@ -1032,6 +1032,21 @@ a {
   box-shadow: none;
   cursor: pointer;
 }
+.login-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+.work-row select.login-connection {
+  width: auto;
+  min-width: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+  padding: 6px 4px;
+  cursor: pointer;
+}
 .task strong {
   font-weight: 550;
   overflow-wrap: anywhere;

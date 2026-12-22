@@ -2,6 +2,7 @@ import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { DesktopView, DesktopTask } from "../shared/types";
 import { semesterName, semesters } from "../../typescript/src/semester";
 import WebProxyVerification from "../../typescript/src/WebProxyVerification";
+import type { ConnectionMode } from "../../typescript/src/types";
 export interface WorkspaceProps {
   view: DesktopView;
   request<T>(path: string, body?: Record<string, unknown>): Promise<T>;
@@ -42,6 +43,7 @@ export default function Workspace({
     [password, setPassword] = useState(""),
     [editing, setEditing] = useState(""),
     [people, setPeople] = useState<Set<string>>(new Set());
+  const [connectionMode, setConnectionMode] = useState<ConnectionMode>("webproxy");
   const [term, setTerm] = useState(89),
     [codes, setCodes] = useState(""),
     [skipWait, setSkipWait] = useState(false),
@@ -492,6 +494,7 @@ export default function Workspace({
                   />
                   {a.name} · {a.username} ·{" "}
                   {a.signedIn ? "会话已建立" : "需登录"} ·{" "}
+                  {a.connectionMode === "vpn" ? "VPN 直连" : "WebProxy"} ·{" "}
                   {a.savedPassword ? "已保存密码" : "未保存密码"}
                 </label>
                 <button
@@ -521,14 +524,20 @@ export default function Workspace({
             >
               全选账号
             </button>
+            <div className="login-actions">
               <button
                 disabled={!people.size}
                 onClick={() =>
-                  void act("/desktop/login-many", { accountIds: [...people] })
+                  void act("/desktop/login-many", { accountIds: [...people], connectionMode })
                 }
               >
                 更新所选账号登录态
               </button>
+              <select className="login-connection" aria-label="更新登录态使用的链路" value={connectionMode} onChange={e => setConnectionMode(e.target.value as ConnectionMode)}>
+                <option value="webproxy">WebProxy</option>
+                <option value="vpn" disabled={!view.vpnAvailable}>VPN 直连</option>
+              </select>
+            </div>
           </div>
           <form
             className="work-row"
