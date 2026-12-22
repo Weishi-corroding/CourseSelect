@@ -586,7 +586,6 @@ export class DesktopRuntime {
     task.state = "pending";
     task.attempts++;
     task.message = "正在提交，等待教务确认。";
-    await this.save();
     try {
       const response = await this.client(account).select(task.section.cttId, captcha);
       const result = selectionResult(response);
@@ -693,7 +692,7 @@ export class DesktopRuntime {
     this.state.drops[key] = "pending";
     task.state = "pending";
     task.message = "正在退课，等待教务确认。";
-    await this.save();
+    if (!immediate) await this.save();
     try {
       const result = selectionResult(
         await this.client(account).drop(current.courseCode, current.classNo),
@@ -740,52 +739,50 @@ export class DesktopRuntime {
         await this.submit(task);
         return;
       }
-      const available: Section[] = [];
-      for (const code of [
-        ...new Set(task.candidates.map((s) => s.courseCode)),
-      ]) {
+      const vacancies = new Map<string, Set<string>>();
+      let chosen: Section | undefined;
+      for (const candidate of task.candidates) {
         if (!active(task)) return;
+        const code = candidate.courseCode;
         if (!code) fail("捡漏和升级需要课程代码，请先刷新或导入课程信息。");
-        const access = await this.read(account, (c) => c.access(code));
-        if (selectionResult(access) === "already") {
-          const selected = await this.selected(account),
-            found = task.candidates.find((s) =>
-              selected.some((c) => same(c, s)),
+        let seats = vacancies.get(code);
+        if (!seats) {
+          const access = await this.read(account, (c) => c.access(code));
+          if (selectionResult(access) === "already") {
+            const selected = await this.selected(account),
+              found = task.candidates.find((s) =>
+                selected.some((c) => same(c, s)),
+              );
+            if (found) {
+              task.section = found;
+              task.state = "done";
+              task.message = "候选已在已选中，目标已完成，未退旧课。";
+              return;
+            }
+            throw new CourseSelectError(
+              "ACADEMIC_QUERY",
+              "教务提示已选，但未找到候选班级，请核对已选课程。",
             );
-          if (found) {
-            task.section = found;
-            task.state = "done";
-            task.message = "候选已在已选中，目标已完成，未退旧课。";
-            return;
-          }
-          throw new CourseSelectError(
-            "ACADEMIC_QUERY",
-            "教务提示已选，但未找到候选班级，请核对已选课程。",
+          } else if (!access || access.success !== true)
+            throw new CourseSelectError(
+              "ACADEMIC_QUERY",
+              "课程选课权限检查未通过。",
+            );
+          if (!active(task)) return;
+          task.checks = (task.checks ?? 0) + 1;
+          const rows = await this.read(account, (c) => c.available(code));
+          seats = new Set(
+            rows.filter(r => Number(r.maxCnt) > Number(r.enrollCnt))
+              .map(r => String(r.cttId)),
           );
-        } else if (!access || access.success !== true)
-          throw new CourseSelectError(
-            "ACADEMIC_QUERY",
-            "课程选课权限检查未通过。",
-          );
-        if (!active(task)) return;
-        task.checks = (task.checks ?? 0) + 1;
-        const rows = await this.read(account, (c) => c.available(code));
-        available.push(
-          ...task.candidates.filter(
-            (s) =>
-              s.courseCode === code &&
-              rows.some(
-                (r) =>
-                  String(r.cttId) === s.cttId &&
-                  Number(r.maxCnt) > Number(r.enrollCnt),
-              ),
-          ),
-        );
+          vacancies.set(code, seats);
+        }
+        if (seats.has(candidate.cttId)) {
+          chosen = candidate;
+          break;
+        }
       }
       if (!active(task)) return;
-      const chosen = task.candidates.find((s) =>
-        available.some((v) => v.cttId === s.cttId),
-      );
       if (!chosen) {
         task.message = "所有候选班级暂无余量，继续监控。";
         return;

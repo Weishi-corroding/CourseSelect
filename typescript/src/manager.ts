@@ -116,7 +116,7 @@ export class CourseSelectManager {
     const account = this.account(task.accountId);
     if (['pending', 'uncertain'].includes(task.state)) throw new CourseSelectError('ACADEMIC_UNCERTAIN', '已有提交结果待确认，先刷新已选课程，不重复发送。');
     if (account.expired) throw new CourseSelectError('ACADEMIC_SESSION', '请先重新登录教务账号。');
-    task.state = 'pending'; task.message = '提交已开始，等待教务确认。'; task.attempts++; task.updatedAt = this.now(); await this.save();
+    task.state = 'pending'; task.message = '提交已开始，等待教务确认。'; task.attempts++; task.updatedAt = this.now();
     try {
       const response = await this.client(account).select(task.section.cttId, captcha);
       const result = selectionResult(response);
@@ -291,13 +291,13 @@ export class CourseSelectManager {
       if (enrolled.some(c => c.cttId === section.cttId || c.courseCode === section.courseCode && c.classNo === section.classNo)) throw new CourseSelectError('ACADEMIC_INPUT', '目标班级已经选中，未退掉当前课程。');
       const seats = await this.read(account, client => client.available(section.courseCode));
       if (!seats.some(c => String(c.cttId) === section.cttId && Number(c.maxCnt) > Number(c.enrollCnt))) throw new CourseSelectError('ACADEMIC_FULL', '目标班级当前没有空位，未退掉旧课。');
-      // Persist the drop before sending it, then submit immediately after an accepted response.
+      // Send the drop and replacement before persisting their results.
       const task: SelectionTask = { id: globalThis.crypto.randomUUID(), accountId: account.id, section, kind: 'upgrade', current,
         state: 'paused', interval: 10, nextAt: this.now(), message: '准备确认退课与换课。', attempts: 0, updatedAt: this.now() };
-      this.state!.tasks.push(task); await this.save();
+      this.state!.tasks.push(task);
       const key = `${account.id}:${current.courseCode}:${current.classNo}`;
       if (this.state!.drops[key] === 'pending') throw new CourseSelectError('ACADEMIC_UNCERTAIN', '已有退课结果待确认，请先在教务系统核对。');
-      this.state!.drops[key] = 'pending'; await this.save();
+      this.state!.drops[key] = 'pending';
       try {
         const result = selectionResult(await this.client(account).drop(current.courseCode, current.classNo));
         if (result === 'rejected' || result === 'captcha') {

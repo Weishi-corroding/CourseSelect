@@ -133,9 +133,9 @@ describe('CourseSelect portable core against the stateful Postman contract', () 
     expect((await control()).calls['/dhu/selectcourse/cancelSC']).toBeUndefined();
   });
   it('requires explicit confirmation and submits immediately after an accepted drop', async () => {
-    const { manager } = await environment(); await manager.dispatch('/selected');
+    const { manager, host } = await environment(); await manager.dispatch('/selected');
     await expect(manager.dispatch('/upgrade', { currentCttId: '1001', cttId: '1002' })).rejects.toMatchObject({ code: 'ACADEMIC_INPUT' });
-    const drop = vi.spyOn(AcademicClient.prototype, 'drop'), select = vi.spyOn(AcademicClient.prototype, 'select'), selected = vi.spyOn(AcademicClient.prototype, 'selected');
+    const drop = vi.spyOn(AcademicClient.prototype, 'drop'), select = vi.spyOn(AcademicClient.prototype, 'select'), selected = vi.spyOn(AcademicClient.prototype, 'selected'), writes = vi.spyOn(host.storage, 'write');
     try {
       const result = await manager.dispatch<CourseSelectView>('/upgrade', { currentCttId: '1001', cttId: '1002', confirm: true });
       expect(result.accounts[0]!.selected.map(c => c.cttId)).toEqual(['1002']);
@@ -143,7 +143,9 @@ describe('CourseSelect portable core against the stateful Postman contract', () 
       expect(selected).toHaveBeenCalledTimes(1);
       expect(drop.mock.invocationCallOrder[0]).toBeLessThan(select.mock.invocationCallOrder[0]);
       expect(select.mock.invocationCallOrder[0]).toBeLessThan(selected.mock.invocationCallOrder[0]);
-    } finally { drop.mockRestore(); select.mockRestore(); selected.mockRestore(); }
+      expect(drop.mock.invocationCallOrder[0]).toBeLessThan(writes.mock.invocationCallOrder[0]);
+      expect(select.mock.invocationCallOrder[0]).toBeLessThan(writes.mock.invocationCallOrder[0]);
+    } finally { drop.mockRestore(); select.mockRestore(); selected.mockRestore(); writes.mockRestore(); }
   });
   it('never selects a replacement after an uncertain drop', async () => {
     const { manager } = await environment(); await manager.dispatch('/selected'); await control('drop-unknown');

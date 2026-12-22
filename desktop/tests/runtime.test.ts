@@ -132,6 +132,50 @@ async function env() {
   return { manager, host, fetch, state, plan, start, run };
 }
 describe("desktop parity engine", () => {
+  it.each(['pickup', 'direct', 'upgrade'])('sends %s requests despite a blocked persistence queue', async mode => {
+    const e = await env();
+    let task;
+    if (mode === 'upgrade') {
+      await e.manager.dispatch('/selected');
+      await e.manager.dispatch('/desktop/upgrade-plan', { currentCttId: '901', cttIds: ['101'], confirm: true });
+      task = (await e.state()).tasks[0];
+    } else task = await e.plan('101');
+    await e.start([task.id], mode === 'direct' ? { mode } : {});
+    let release!: () => void;
+    const blocked = new Promise<void>(resolve => { release = resolve; });
+    const write = vi.spyOn(e.host.storage, 'write').mockImplementation(async value => {
+      await blocked; stored = structuredClone(value);
+    });
+    const saving = e.manager.dispatch('/desktop/settings', { interval: 0.2 });
+    select.mockResolvedValue({ success: false, msg: ['选课未开放'] });
+    try {
+      await vi.waitFor(() => expect(write).toHaveBeenCalled());
+      await e.manager.tick();
+      await vi.waitFor(() => expect(select).toHaveBeenCalledExactlyOnceWith('101', ''));
+      if (mode === 'upgrade') expect(drop).toHaveBeenCalledExactlyOnceWith('C0', '1');
+    } finally {
+      release(); await saving; await e.manager.drain();
+    }
+    expect((await e.state()).tasks[0].message).toBe('选课未开放');
+  });
+  it('submits a matched upgrade candidate without querying later courses', async () => {
+    const e = await env(); await e.manager.dispatch('/selected');
+    await e.manager.dispatch('/desktop/upgrade-plan', { currentCttId: '901', cttIds: ['101', '201'], confirm: true });
+    await e.start([(await e.state()).tasks[0].id]); await e.run();
+    expect(available).toHaveBeenCalledExactlyOnceWith('C1');
+    expect(vi.mocked(AcademicClient.prototype.access)).toHaveBeenCalledExactlyOnceWith('C1');
+    expect(select).toHaveBeenCalledExactlyOnceWith('101', '');
+  });
+  it('keeps candidate priority when courses are interleaved', async () => {
+    const e = await env(); await e.manager.dispatch('/selected');
+    await e.manager.dispatch('/desktop/upgrade-plan', { currentCttId: '901', cttIds: ['101', '201', '102'], confirm: true });
+    available.mockImplementation(async code => code === 'C1'
+      ? [{ cttId: '102', maxCnt: 30, enrollCnt: 20 }]
+      : [{ cttId: '201', maxCnt: 30, enrollCnt: 20 }]);
+    await e.start([(await e.state()).tasks[0].id]); await e.run();
+    expect(available.mock.calls.map(call => call[0])).toEqual(['C1', 'C2']);
+    expect(select).toHaveBeenCalledExactlyOnceWith('201', '');
+  });
   it('counts each pickup refresh once for merged candidates and preserves the count after stopping and restart', async () => {
     const e = await env(), task = await e.plan('101'); await e.plan('102');
     available.mockResolvedValue([]);
@@ -793,15 +837,9 @@ describe("desktop parity engine", () => {
     await restarted.drain();
     expect(select).toHaveBeenCalledTimes(1);
   });
-  it("keeps submitted ledger pending before the real request and recovers an interrupted ledger as uncertain", async () => {
-    const e = await env(),
-      task = await e.plan();
-    select.mockImplementation(async () => {
-      expect(stored.tasks[0].state).toBe("pending");
-      throw new Error("lost");
-    });
-    await e.start([task.id], { mode: "direct" });
-    await e.run();
+  it("recovers a previously persisted pending task as uncertain", async () => {
+    const e = await env();
+    await e.plan();
     stored.tasks[0].state = "pending";
     const restarted = new DesktopRuntime(e.host, catalog());
     expect(
