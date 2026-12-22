@@ -1348,20 +1348,14 @@ export class DesktopRuntime {
       if (body.termId !== this.state.termId) fail("学期已变化，请刷新课程库后再选课。");
       if (account.expired) fail("请先登录当前教务账号。");
       const section = this.section(body.cttId);
-      if (this.progress.running || this.running.size || this.state.tasks.some(t => t.accountId === account.id && (active(t) || t.state === "pending")))
-        fail("请等待当前请求完成或停止该账号的监控任务，再直接选课。");
       if (account.selected.some(c => same(c, section))) fail("已选该教学班，无需重复提交。");
       if (account.applications?.courses.some(c => same(c, section))) fail("已申请该教学班，请在申请列表中查看，无需重复提交。");
-      if (this.state.tasks.some(t => t.accountId === account.id && t.candidates.some(s => s.cttId === section.cttId || s.courseCode === section.courseCode) && ["pending", "uncertain", "captcha"].includes(t.state)))
-        fail("该课程有待确认或待验证码的请求，请先处理已有记录。");
-      let task = this.state.tasks.find(t => t.accountId === account.id && t.once && t.candidates.length === 1 && t.section.cttId === section.cttId && ["paused", "failed"].includes(t.state));
+      let task = this.state.tasks.find(t => t.accountId === account.id && t.once && !this.running.has(t.id) && t.candidates.length === 1 && t.section.cttId === section.cttId && ["paused", "failed"].includes(t.state));
       if (!task) { task = this.task(account, section, "direct"); this.state.tasks.push(task); }
       Object.assign(task, { section, candidates: [section], mode: "direct", once: true, stopRequested: false, prerequisites: [] });
       delete task.scheduledAt;
       delete task.groupedInto;
-      const key = `${account.id}:${section.courseCode || section.cttId}`;
-      this.locks.add(key);
-      const work = this.submit(task).finally(() => { this.locks.delete(key); this.running.delete(task!.id); });
+      const work = this.submit(task).finally(() => { this.running.delete(task!.id); });
       this.running.set(task.id, work);
       await work;
       return;
@@ -1697,18 +1691,11 @@ export class DesktopRuntime {
         !/^[a-zA-Z0-9]{1,16}$/.test(String(body.code))
       )
         fail("请输入当前图片验证码。");
-      if (
-        this.running.size ||
-        this.state.tasks.some(
-          (t) =>
-            t.id !== task.id &&
-            t.accountId === task.accountId &&
-            t.state === "pending",
-        )
-      )
-        fail("请等待当前请求完成后提交验证码。");
+      if (this.running.has(task.id)) fail("该任务的请求仍在处理中，请稍后提交验证码。");
       task.stopRequested = false;
-      await this.submit(task, String(body.code));
+      const work = this.submit(task, String(body.code)).finally(() => this.running.delete(task.id));
+      this.running.set(task.id, work);
+      await work;
       return;
     }
     fail("不支持的桌面操作。");

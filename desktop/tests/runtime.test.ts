@@ -132,6 +132,77 @@ async function env() {
   return { manager, host, fetch, state, plan, start, run };
 }
 describe("desktop parity engine", () => {
+  it('allows one-shot selection while a monitor is waiting for its next refresh', async () => {
+    const e = await env(), monitor = await e.plan('101');
+    await e.start([monitor.id]);
+    const before = (await e.state()).tasks.find(t => t.id === monitor.id);
+    select.mockResolvedValue({ success: false, msg: ['未开放选课任务！'] });
+    await e.manager.dispatch('/select', { cttId: '201', termId: 89, confirm: true });
+    const state = await e.state();
+    expect(select).toHaveBeenCalledExactlyOnceWith('201', '');
+    expect(state.tasks.find(t => t.id === monitor.id)).toEqual(before);
+    expect(state.tasks.find(t => t.once)).toMatchObject({ state: 'paused', section: { cttId: '201' } });
+  });
+  it.each(['101', '201'])('allows one-shot class %s while a pickup refresh is inflight', async cttId => {
+    const e = await env(), monitor = await e.plan('101');
+    let release!: () => void;
+    available.mockResolvedValue([]).mockImplementationOnce(async () => {
+      await new Promise<void>(resolve => { release = resolve; }); return [];
+    });
+    select.mockResolvedValue({ success: false, msg: ['选课未开放'] });
+    await e.start([monitor.id]); await e.manager.tick();
+    await vi.waitFor(() => expect(release).toBeTypeOf('function'));
+    try {
+      await e.manager.dispatch('/select', { cttId, termId: 89, confirm: true });
+      expect(select).toHaveBeenCalledExactlyOnceWith(cttId, '');
+      expect((await e.state()).tasks.find(t => t.id === monitor.id)).toMatchObject({ state: 'watching', attempts: 0 });
+      expect((await e.state()).running).toBe(1);
+    } finally { release(); await e.manager.drain(); }
+    time += 500; await e.run();
+    expect(available).toHaveBeenCalledTimes(2);
+    expect((await e.state()).tasks.find(t => t.id === monitor.id)?.state).toBe('watching');
+  });
+  it('allows a concurrent submission for the same class without releasing the monitor course lock', async () => {
+    const e = await env(), monitor = await e.plan('101');
+    await e.manager.dispatch('/selected');
+    await e.manager.dispatch('/desktop/upgrade-plan', { currentCttId: '901', cttIds: ['102'], confirm: true });
+    const upgrade = (await e.state()).tasks.find(t => t.mode === 'upgrade')!;
+    let release!: () => void;
+    select.mockResolvedValue({ success: false, msg: ['选课未开放'] }).mockImplementationOnce(async () => {
+      await new Promise<void>(resolve => { release = resolve; }); return { success: false, msg: ['选课未开放'] };
+    });
+    await e.start([monitor.id, upgrade.id]); await e.manager.tick();
+    await vi.waitFor(() => expect(release).toBeTypeOf('function'));
+    try {
+      await e.manager.dispatch('/select', { cttId: '101', termId: 89, confirm: true });
+      expect(select).toHaveBeenCalledTimes(2);
+      expect((await e.state()).tasks.find(t => t.id === monitor.id)?.state).toBe('pending');
+      expect((await e.state()).running).toBe(1);
+      await e.manager.tick();
+      expect(available).toHaveBeenCalledTimes(1);
+      expect(drop).not.toHaveBeenCalled();
+    } finally { release(); await e.manager.drain(); }
+    expect((await e.state()).tasks.find(t => t.id === monitor.id)?.state).toBe('watching');
+  });
+  it('allows one-shot CAPTCHA submission while another monitor is submitting', async () => {
+    const e = await env();
+    let release!: () => void;
+    select.mockImplementation(async (cttId, code) => {
+      if (cttId === '201') await new Promise<void>(resolve => { release = resolve; });
+      return cttId === '101' && !code ? { success: false, msg: 'F' } : { success: false, msg: ['选课未开放'] };
+    });
+    await e.manager.dispatch('/select', { cttId: '101', termId: 89, confirm: true });
+    const once = (await e.state()).tasks.find(t => t.once)!;
+    const monitor = await e.plan('201'); await e.start([monitor.id], { mode: 'direct' }); await e.manager.tick();
+    await vi.waitFor(() => expect(release).toBeTypeOf('function'));
+    try {
+      await e.manager.dispatch('/captcha-submit', { id: once.id, code: 'fixture' });
+      expect(select).toHaveBeenLastCalledWith('101', 'fixture');
+      expect((await e.state()).tasks.find(t => t.id === monitor.id)?.state).toBe('pending');
+      expect((await e.state()).tasks.find(t => t.id === once.id)).toMatchObject({ once: true, state: 'paused', message: '选课未开放' });
+      expect((await e.state()).running).toBe(1);
+    } finally { release(); await e.manager.drain(); }
+  });
   it.each(['pickup', 'direct', 'upgrade'])('sends %s requests despite a blocked persistence queue', async mode => {
     const e = await env();
     let task;
