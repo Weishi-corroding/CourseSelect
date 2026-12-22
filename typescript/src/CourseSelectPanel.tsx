@@ -11,20 +11,32 @@ import SmartScheduler from './SmartScheduler';
 import { downloadCatalog } from './catalog-export';
 import './style.css';
 const empty: CourseSelectView = { accounts: [], currentAccount: '', termId: 89, courses: [], sections: {}, tasks: [], background: false };
+type SelectionFeedback = { text: string; error: boolean };
 export interface CourseSelectPanelProps { currentAccountId?: string; request<T>(path: string, body?: Record<string, unknown>): Promise<T>; onError(error: unknown): void; onClearError?(): void; onCatalogChange?(): void; platform?: 'android' | 'desktop'; catalogInfo?: { termId: number; termName: string; recordedAt: string } }
 export default function CourseSelectPanel({ currentAccountId, request, onError, onClearError, onCatalogChange, platform = 'android', catalogInfo }: CourseSelectPanelProps) {
   const [state, setState] = useState(empty), [tab, setTab] = useState<'selected' | 'catalog' | 'scheduler' | 'tasks'>('catalog');
   const [username, setUsername] = useState(''), [password, setPassword] = useState(''), [remember, setRemember] = useState(false);
   const [busy, setBusy] = useState(false), [notice, setNotice] = useState(''), [adding, setAdding] = useState(false);
+  const [selectionFeedback, setSelectionFeedback] = useState<Record<string, SelectionFeedback>>({});
   const [query, setQuery] = useState(''), [teacher, setTeacher] = useState(''), [campus, setCampus] = useState(''), [available, setAvailable] = useState(false);
-  const [opened, setOpened] = useState<Set<string>>(new Set()), [captcha, setCaptcha] = useState<{ id: string; image: string; code: string } | null>(null);
+  const [opened, setOpened] = useState<Set<string>>(new Set()), [captcha, setCaptcha] = useState<{ id: string; image: string; code: string; feedbackKey?: string } | null>(null);
   const pending = useRef(false), revision = useRef(0);
+  const feedbackTimers = useRef(new Map<string, ReturnType<typeof setTimeout>>());
   const info = state.catalogInfo ?? (catalogInfo?.termId === state.termId ? catalogInfo : state.termId === catalogMeta.termId ? catalogMeta : undefined);
   const [page, setPage] = useState(1), [pageSize, setPageSize] = useState(20), [sort, setSort] = useState('code');
   const [day, setDay] = useState(0), [period, setPeriod] = useState(0);
   const [oldCourse, setOldCourse] = useState('');
   const [oldCourseTerm, setOldCourseTerm] = useState<number>();
   const account = state.accounts.find(a => a.id === state.currentAccount);
+  useEffect(() => {
+    for (const timer of feedbackTimers.current.values()) clearTimeout(timer);
+    feedbackTimers.current.clear();
+    setSelectionFeedback({});
+  }, [account?.id, state.termId]);
+  useEffect(() => () => {
+    for (const timer of feedbackTimers.current.values()) clearTimeout(timer);
+    feedbackTimers.current.clear();
+  }, []);
   const [selectedTerm, setSelectedTerm] = useState<number>(), [selectedView, setSelectedView] = useState<SelectedSemesterView>();
   const [selectedMode, setSelectedMode] = useState<'list' | 'timetable'>(() => { try { return localStorage.getItem('course-select:selected-mode') === 'timetable' ? 'timetable' : 'list'; } catch { return 'list'; } });
   function changeSelectedMode(mode: 'list' | 'timetable') { setSelectedMode(mode); try { localStorage.setItem('course-select:selected-mode', mode); } catch {} }
@@ -42,16 +54,37 @@ export default function CourseSelectPanel({ currentAccountId, request, onError, 
   useEffect(() => { setOpened(new Set()); setPage(1); }, [state.termId]);
   useEffect(() => { setPage(1); }, [query, pageSize, sort, teacher, campus, available, day, period]);
   useEffect(() => { let active = true; const update = () => { if (active) void refresh().catch(onError); }; update(); const timer = setInterval(update, 10000); return () => { active = false; clearInterval(timer); }; }, [refresh, onError, currentAccountId]);
-  async function action(path: string, body: Record<string, unknown> = {}, message = '') {
+  function showSelectionFeedback(key: string, text: string, error: boolean, dismiss = true) {
+    clearTimeout(feedbackTimers.current.get(key));
+    feedbackTimers.current.delete(key);
+    setSelectionFeedback(previous => ({ ...previous, [key]: { text, error } }));
+    if (!dismiss) return;
+    const timer = setTimeout(() => {
+      if (feedbackTimers.current.get(key) !== timer) return;
+      feedbackTimers.current.delete(key);
+      setSelectionFeedback(previous => { const next = { ...previous }; delete next[key]; return next; });
+    }, 5000);
+    feedbackTimers.current.set(key, timer);
+  }
+  function reportSelection(key: string, task: SelectionTask) {
+    showSelectionFeedback(key, task.message, ['paused', 'failed', 'uncertain'].includes(task.state));
+  }
+  async function action(path: string, body: Record<string, unknown> = {}, message = '', feedbackKey?: string) {
     if (pending.current) return; pending.current = true; revision.current++; setBusy(true); setNotice(''); onClearError?.();
-    try { const value = await request<CourseSelectView>(path, body); setState(value); setNotice(message); if (path === '/catalog') onCatalogChange?.();
+    if (feedbackKey) showSelectionFeedback(feedbackKey, '正在提交…', false, false);
+    try { const value = await request<CourseSelectView>(path, body); setState(value);
+      if (!feedbackKey) setNotice(message);
+      if (path === '/catalog') onCatalogChange?.();
       if (['/drop','/selected','/timetable/semester','/applications/withdraw'].includes(path)) {
         const target = value.accounts.find(a => a.id === value.currentAccount), timetable = target?.timetable;
         if (target && timetable?.termId === selectedTermId) setSelectedView({ accountId: target.id, termId: selectedTermId, timetable, cached: false, readOnly: false });
       }
       return value;
     }
-    catch (error) { onError(error); }
+    catch (error) {
+      if (feedbackKey) showSelectionFeedback(feedbackKey, error instanceof Error ? error.message : '请求失败，请稍后重试。', true);
+      else onError(error);
+    }
     finally { pending.current = false; setBusy(false); }
   }
   function exportCatalog() {
@@ -88,11 +121,30 @@ export default function CourseSelectPanel({ currentAccountId, request, onError, 
   }
   async function selectCourse(section: Section) {
     if (!account) return;
-    const next = await action('/select', { accountId: account.id, termId: state.termId, cttId: section.cttId, confirm: true });
+    const key = `${account.id}:${state.termId}:${section.cttId}`;
+    const next = await action('/select', { accountId: account.id, termId: state.termId, cttId: section.cttId, confirm: true }, '', key);
     const task = next?.tasks.filter(t => t.once && t.accountId === account.id && t.section.cttId === section.cttId && t.attempts > 0).at(-1);
-    if (task) { setNotice(task.message); if (task.state === 'captcha') await showCaptcha(task); }
+    if (task) { reportSelection(key, task); if (task.state === 'captcha') await showCaptcha(task); }
+    else if (next) showSelectionFeedback(key, '提交结果暂未确认，请回查已选课程。', true);
   }
-  async function showCaptcha(task: SelectionTask) { try { const value = await request<{ image: string }>('/captcha', { accountId: task.accountId }); setCaptcha({ id: task.id, image: value.image, code: '' }); } catch (e) { onError(e); } }
+  async function showCaptcha(task: SelectionTask) {
+    const feedbackKey = task.once ? `${task.accountId}:${state.termId}:${task.section.cttId}` : undefined;
+    try { const value = await request<{ image: string }>('/captcha', { accountId: task.accountId }); setCaptcha({ id: task.id, image: value.image, code: '', feedbackKey }); }
+    catch (error) {
+      if (feedbackKey) showSelectionFeedback(feedbackKey, error instanceof Error ? error.message : '验证码加载失败。', true);
+      else onError(error);
+    }
+  }
+  async function submitCaptcha() {
+    if (!captcha) return;
+    const next = await action('/captcha-submit', { id: captcha.id, code: captcha.code }, '', captcha.feedbackKey);
+    if (next && captcha.feedbackKey) {
+      const task = next.tasks.find(task => task.id === captcha.id);
+      if (task) reportSelection(captcha.feedbackKey, task);
+      else showSelectionFeedback(captcha.feedbackKey, '提交结果暂未确认，请回查已选课程。', true);
+    }
+    setCaptcha(null);
+  }
   async function replace(section: Section) {
     const current = account?.selected.find(c => c.cttId === oldCourse); if (!current) { setNotice('请先在已选课程中选择要替换的旧班级。'); return; }
     if (!window.confirm(`确认换课？\n先退掉 ${current.courseName} ${current.classNo}班，再尝试选择 ${section.courseName} ${section.classNo}班。\n两个操作无法保证同时成功，可能失去旧班级。`)) return;
@@ -155,7 +207,7 @@ export default function CourseSelectPanel({ currentAccountId, request, onError, 
         <p className="panel-note">共 {state.courses.length} 门课程，筛选匹配 {catalog.total} 门。{state.courses.every(course => state.sections[course.code]) ? '全部教学班已缓存，展开与筛选无需联网。' : '部分教学班尚未缓存，展开课程后可点击“刷新班级”获取。'}</p>
         <div className="cs-toolbar"><label>排序<select aria-label="课程排序" value={sort} onChange={e => setSort(e.target.value)}><option value="code">课程代码</option><option value="name">课程名称</option><option value="seats">班级余量优先</option></select></label><label>每页<select aria-label="每页课程数" value={pageSize} onChange={e => setPageSize(Number(e.target.value))}>{[20,50,100].map(size => <option key={size} value={size}>{size} 门课程</option>)}</select></label></div>
         <div className="cs-list">{catalog.courses.map(course => <article key={course.code}><button className="cs-course-title" aria-expanded={opened.has(course.code)} aria-controls={'cs-sections-' + course.code} onClick={() => void openCourse(course.code)} disabled={busy}><strong>{course.name}</strong><span>课程代码 {course.code} · {course.credit}学分 · {course.department}</span><small>{state.sections[course.code] ? `匹配 ${sections(course.code).length} / 共 ${state.sections[course.code].length} 个教学班` : '没有缓存班级'}</small></button>
-          {opened.has(course.code) && <div id={'cs-sections-' + course.code}><button className="link-button" disabled={busy || !account} onClick={() => void action('/sections', { courseCode: course.code })}>刷新班级</button>{!state.sections[course.code] && <p>该学期教学班尚未缓存，请点击“刷新班级”获取。</p>}{sections(course.code).map(section => { const directTask = tasks.filter(t => t.once && t.section.cttId === section.cttId && t.state !== 'done').at(-1); const selected = !!account?.selected.some(c => c.cttId === section.cttId || c.courseCode === section.courseCode && c.classNo === section.classNo); const applied = !!account?.applications?.courses.some(c => c.cttId === section.cttId || c.courseCode === section.courseCode && c.classNo === section.classNo); return <div className="cs-section" key={section.cttId}><h4>{section.classNo}班 · {section.teacher || '教师未提供'}</h4><p className="cs-section-id">教学班课程编号 {section.cttId}</p><p>{section.campus || '校区未提供'} · 已申请 {section.applied ?? '未提供'} · 已录 {section.enrolled} / 容量 {section.capacity} · 余量 {Math.max(0, section.capacity - section.enrolled)}</p>{section.schedule.map((s, i) => <small key={i}>{s.weeks} {s.time} {s.classroom}</small>)}<div className="cs-actions">{platform === 'desktop' && <button className="primary compact" disabled={busy || !account?.signedIn || selected || applied || !!directTask && ['pending', 'uncertain', 'watching'].includes(directTask.state)} onClick={() => void (directTask?.state === 'captcha' ? showCaptcha(directTask) : selectCourse(section))}>{selected ? '已选该班级' : applied ? '已申请该班级' : directTask?.state === 'captcha' ? '输入验证码' : '选择课程'}</button>}<button className="secondary" disabled={busy || !account} onClick={() => void action('/plan', { cttId: section.cttId }, '已加入待选，尚未开始请求。')}>加入待选</button>{oldCourse && <button className="secondary" disabled={busy} onClick={() => void replace(section)}>换至此班级</button>}</div>{directTask && directTask.attempts > 0 && <small role="status">{directTask.message}</small>}{directTask?.state === 'uncertain' && <><button className="link-button" disabled={busy} onClick={() => void action('/selected', { accountId: directTask.accountId })}>回查本次选课结果</button><button className="link-button" disabled={busy} onClick={() => { if (window.confirm('请先在教务系统核对本次提交确实没有生效，再解除暂停。')) void action('/desktop/reconcile', { id: directTask.id, accountId: directTask.accountId, confirm: true }); }}>核对后解除暂停</button></>}</div>; })}{!busy && state.sections[course.code] && !sections(course.code).length && <p>{state.sections[course.code].length ? '没有符合当前筛选条件的班级，请调整教师、校区、时间或余量筛选。' : '该学期未查询到开课班级，可点击“刷新班级”重试。'}</p>}</div>}
+          {opened.has(course.code) && <div id={'cs-sections-' + course.code}><button className="link-button" disabled={busy || !account} onClick={() => void action('/sections', { courseCode: course.code })}>刷新班级</button>{!state.sections[course.code] && <p>该学期教学班尚未缓存，请点击“刷新班级”获取。</p>}{sections(course.code).map(section => { const directTask = tasks.filter(t => t.once && t.section.cttId === section.cttId).at(-1); const feedback = selectionFeedback[`${account?.id}:${state.termId}:${section.cttId}`]; const selected = !!account?.selected.some(c => c.cttId === section.cttId || c.courseCode === section.courseCode && c.classNo === section.classNo); const applied = !!account?.applications?.courses.some(c => c.cttId === section.cttId || c.courseCode === section.courseCode && c.classNo === section.classNo); return <div className="cs-section" key={section.cttId} data-section-id={section.cttId}><h4>{section.classNo}班 · {section.teacher || '教师未提供'}</h4><p className="cs-section-id">教学班课程编号 {section.cttId}</p><p>{section.campus || '校区未提供'} · 已申请 {section.applied ?? '未提供'} · 已录 {section.enrolled} / 容量 {section.capacity} · 余量 {Math.max(0, section.capacity - section.enrolled)}</p>{section.schedule.map((s, i) => <small key={i}>{s.weeks} {s.time} {s.classroom}</small>)}<div className="cs-actions">{platform === 'desktop' && <button className="primary compact" disabled={busy || !account?.signedIn || selected || applied || !!directTask && ['pending', 'uncertain', 'watching'].includes(directTask.state)} onClick={() => void (directTask?.state === 'captcha' ? showCaptcha(directTask) : selectCourse(section))}>{selected ? '已选该班级' : applied ? '已申请该班级' : directTask?.state === 'captcha' ? '输入验证码' : '选择课程'}</button>}<button className="secondary" disabled={busy || !account} onClick={() => void action('/plan', { cttId: section.cttId }, '已加入待选，尚未开始请求。')}>加入待选</button>{oldCourse && <button className="secondary" disabled={busy} onClick={() => void replace(section)}>换至此班级</button>}</div>{feedback && <div className={"cs-selection-feedback" + (feedback.error ? " is-error" : "")} role={feedback.error ? "alert" : "status"}>{feedback.text}</div>}{directTask?.state === 'uncertain' && <><button className="link-button" disabled={busy} onClick={() => void action('/selected', { accountId: directTask.accountId })}>回查本次选课结果</button><button className="link-button" disabled={busy} onClick={() => { if (window.confirm('请先在教务系统核对本次提交确实没有生效，再解除暂停。')) void action('/desktop/reconcile', { id: directTask.id, accountId: directTask.accountId, confirm: true }); }}>核对后解除暂停</button></>}</div>; })}{!busy && state.sections[course.code] && !sections(course.code).length && <p>{state.sections[course.code].length ? '没有符合当前筛选条件的班级，请调整教师、校区、时间或余量筛选。' : '该学期未查询到开课班级，可点击“刷新班级”重试。'}</p>}</div>}
         </article>)}</div>
         <nav className="cs-pagination" aria-label="课程分页"><button className="secondary" disabled={busy || catalog.page === 1} onClick={() => setPage(catalog.page - 1)}>上一页</button><span>第 {catalog.page} / {catalog.pages} 页 · 共 {catalog.total} 门课程</span><button className="secondary" disabled={busy || catalog.page === catalog.pages} onClick={() => setPage(catalog.page + 1)}>下一页</button></nav></>}
       {tab === 'scheduler' && <SmartScheduler key={`${state.termId}:${account?.id ?? ''}`} termId={state.termId} courses={state.courses} sections={state.sections} fixedCourses={account?.timetable?.termId === state.termId ? account.timetable.courses : []} disabled={busy || !account} onAddPlan={account ? addSchedulePlan : undefined} />}
@@ -166,6 +218,6 @@ export default function CourseSelectPanel({ currentAccountId, request, onError, 
           <div className="cs-actions">{['paused', 'failed'].includes(task.state) && <button className="primary compact" disabled={busy} onClick={() => void begin(task)}>开始监控</button>}{task.state === 'watching' && <button className="secondary" disabled={busy} onClick={() => void action('/pause', { id: task.id })}>停止</button>}{task.state === 'captcha' && <button className="secondary" disabled={busy} onClick={() => void showCaptcha(task)}>输入验证码</button>}{['uncertain', 'pending'].includes(task.state) && <button className="secondary" disabled={busy} onClick={() => void action('/selected')}>回查已选课程</button>}<button className="link-button" disabled={busy || ['pending', 'uncertain'].includes(task.state)} onClick={() => void action('/remove-task', { id: task.id })}>移除</button></div>
         </article>)}</div></>}
     </>
-    {captcha && <div className="cs-captcha" role="dialog" aria-modal="true" aria-label="教务验证码"><h3>输入教务验证码</h3><img src={captcha.image} alt="教务验证码"/><input aria-label="验证码" value={captcha.code} onChange={e => setCaptcha({ ...captcha, code: e.target.value })}/><div className="cs-actions"><button className="primary compact" disabled={busy || !captcha.code} onClick={async () => { await action('/captcha-submit', { id: captcha.id, code: captcha.code }); setCaptcha(null); }}>确认提交</button><button className="secondary" onClick={() => setCaptcha(null)}>取消</button></div></div>}
+    {captcha && <div className="cs-captcha" role="dialog" aria-modal="true" aria-label="教务验证码"><h3>输入教务验证码</h3><img src={captcha.image} alt="教务验证码"/><input aria-label="验证码" value={captcha.code} onChange={e => setCaptcha({ ...captcha, code: e.target.value })}/><div className="cs-actions"><button className="primary compact" disabled={busy || !captcha.code} onClick={() => void submitCaptcha()}>确认提交</button><button className="secondary" onClick={() => setCaptcha(null)}>取消</button></div></div>}
   </section>;
 }

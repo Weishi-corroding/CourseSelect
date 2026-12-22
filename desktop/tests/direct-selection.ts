@@ -45,7 +45,7 @@ async function main() {
     const { chromium } = await import('@playwright/test');
     const browser = await chromium.launch({ headless: true });
     try {
-      for (const mode of ['normal', 'captcha']) {
+      for (const mode of ['normal', 'captcha', 'full']) {
         const e = await fixture(mode);
         try {
           const page = await browser.newPage();
@@ -61,7 +61,15 @@ async function main() {
             await dialog.getByRole('textbox', { name: '验证码', exact: true }).fill('fixture');
             await dialog.getByRole('button', { name: '确认提交', exact: true }).click();
           }
-          await page.getByRole('button', { name: '已选该班级', exact: true }).waitFor();
+          const card = page.locator('[data-section-id="1002"]');
+          if (mode === 'full') await card.getByRole('alert').waitFor();
+          else {
+            await page.getByRole('button', { name: '已选该班级', exact: true }).waitFor();
+            await card.getByRole('status').filter({ hasText: '选课成功' }).waitFor();
+          }
+          assert.equal(await page.locator('.cs-notice').count(), 0, 'selection feedback must not appear at the top');
+          assert.equal(await page.locator('.error[role="alert"]').count(), 0, 'selection errors must remain on the teaching-class card');
+          await card.locator('.cs-selection-feedback').waitFor({ state: 'hidden', timeout: 7000 });
           assert.equal(await e.submitCount(), mode === 'captcha' ? 2 : 1);
           await page.getByRole('button', { name: '任务工作台', exact: true }).click();
           assert.equal(await page.locator('.task').count(), 0, 'one-shot selection must not create a pending plan');
