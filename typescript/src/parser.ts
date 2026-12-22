@@ -47,12 +47,20 @@ export function parseApplications(payload: unknown): SelectedCourse[] | undefine
   if (!Array.isArray(data.selectedCourses)) throw new Error('已申请课程响应格式无法识别。');
   return parseSelected(data.selectedCourses);
 }
+export function selectionMessage(value: unknown): string {
+  const message = (field: unknown): string => typeof field === 'string' ? field.trim()
+    : Array.isArray(field) ? field.map(message).filter(Boolean).join('；') : '';
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return message(value);
+  const data = value as Record<string, unknown>;
+  return message(data.msg) || message(data.message);
+}
 export function selectionResult(value: unknown): 'accepted' | 'captcha' | 'already' | 'rejected' | 'uncertain' {
   if (value === true) return 'accepted';
   if (value && typeof value === 'object') {
     const data = value as Record<string, unknown>;
-    if (data.msg === 'F' || data.capType === 'Empty') return 'captcha';
-    if (/已经选了|不允许再次选择/.test(text(data.msg ?? data.message))) return 'already';
+    const message = selectionMessage(data);
+    if (message === 'F' || data.capType === 'Empty') return 'captcha';
+    if (/已经选了|不允许再次选择/.test(message)) return 'already';
     return data.success === true ? 'accepted' : data.success === false || data.success === 'false' ? 'rejected' : 'uncertain';
   }
   return /已经选了|不允许再次选择/.test(text(value)) ? 'already' : value === false || value === 'false' ? 'rejected' : 'uncertain';

@@ -158,11 +158,11 @@ describe("desktop parity engine", () => {
   });
   it('keeps one-shot submissions separate from explicit plans and never starts them as monitors', async () => {
     const e = await env(), before = await e.state();
-    select.mockResolvedValue({ success: false, msg: '选课未开放' });
+    select.mockResolvedValue({ success: false, msg: ['未开放选课任务！'] });
     await e.manager.dispatch('/select', { cttId: '101', termId: before.termId, confirm: true });
     let state = await e.state();
     expect(state.tasks.filter(t => !t.once)).toHaveLength(0);
-    expect(state.tasks[0]).toMatchObject({ once: true, state: 'paused', message: '选课未开放' });
+    expect(state.tasks[0]).toMatchObject({ once: true, state: 'paused', message: '未开放选课任务！' });
     await expect(e.start([state.tasks[0].id])).rejects.toThrow('单次提交记录');
     const plan = await e.plan('101');
     state = await e.state();
@@ -173,11 +173,12 @@ describe("desktop parity engine", () => {
     expect((await e.state()).tasks.find(t => t.id === plan.id)).toEqual(snapshot);
     expect(select).toHaveBeenCalledTimes(2);
   });
-  it.each([{ success: false, msg: '选课未开放' }, { success: false, message: '不在选课时间内' }])('shows the academic rejection message verbatim', async response => {
+  it.each([{ success: false, msg: '选课未开放' }, { success: false, message: '不在选课时间内' }, { success: false, msg: ['未开放选课任务！'] }, { success: false, message: ['不在选课时间内', '请稍后重试'] }])('shows the academic rejection message verbatim', async response => {
     const e = await env(), task = await e.plan();
     select.mockResolvedValue(response);
     await e.start([task.id], { mode: 'direct' }); await e.run();
-    expect((await e.state()).tasks[0].message).toBe(response.msg ?? response.message);
+    const message = response.msg ?? response.message;
+    expect((await e.state()).tasks[0].message).toBe(Array.isArray(message) ? message.join('；') : message);
     expect((await e.state()).tasks[0].state).toBe('watching');
   });
   it("persists per-account historical selections, enriches from the same semester, and does not change current enrollment or tasks", async () => {

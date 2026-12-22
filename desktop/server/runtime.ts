@@ -1,7 +1,7 @@
 import { CookieJar, type SerializedCookieJar } from "tough-cookie";
 import { AcademicClient, CourseSelectError } from "../../typescript/src/client";
 import { hasWebProxySession } from "../../typescript/src/webproxy";
-import { selectionResult } from "../../typescript/src/parser";
+import { selectionResult, selectionMessage } from "../../typescript/src/parser";
 import { rememberApplications, applicationView, withdrawApplication, type ApplicationDropLedger } from "../../typescript/src/applications";
 import type { ApplicationSnapshot } from "../../typescript/src/types";
 import { bundledCatalog, catalogMeta } from "../../typescript/src/snapshot";
@@ -612,7 +612,7 @@ export class DesktopRuntime {
         task.message = "提交结果未知，请回查已选；不会自动重发。";
       } else {
         task.state = task.once || task.stopRequested ? "paused" : "watching";
-        task.message = [response?.msg, response?.message].find(value => typeof value === "string" && value.trim())?.trim() || "教务未返回具体原因。";
+        task.message = selectionMessage(response) || "未能解析教务返回的具体原因。";
       }
     } catch (error) {
       if (

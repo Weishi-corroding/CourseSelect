@@ -1,6 +1,6 @@
 import { AcademicClient, CourseSelectError } from './client';
 import { hasWebProxySession } from './webproxy';
-import { selectionResult } from './parser';
+import { selectionResult, selectionMessage } from './parser';
 import { rememberApplications, applicationView, withdrawApplication, type ApplicationDropLedger } from './applications';
 import type { ApplicationSnapshot } from './types';
 import type { SerializedCookieJar } from 'tough-cookie';
@@ -118,7 +118,8 @@ export class CourseSelectManager {
     if (account.expired) throw new CourseSelectError('ACADEMIC_SESSION', '请先重新登录教务账号。');
     task.state = 'pending'; task.message = '提交已开始，等待教务确认。'; task.attempts++; task.updatedAt = this.now(); await this.save();
     try {
-      const result = selectionResult(await this.client(account).select(task.section.cttId, captcha));
+      const response = await this.client(account).select(task.section.cttId, captcha);
+      const result = selectionResult(response);
       if (result === 'captcha') { task.state = 'captcha'; task.message = '需要图片验证码，请打开选课页输入后确认。'; await this.save(); await this.notify(task, '选课需要验证码'); return; }
       if (result === 'accepted' || result === 'already') {
         const currentSelection = await this.read(account, client => client.selected());
@@ -127,7 +128,7 @@ export class CourseSelectManager {
         const confirmed = selected.some(c => c.cttId === task.section.cttId || c.courseCode === task.section.courseCode && c.classNo === task.section.classNo);
         task.state = confirmed || applied ? 'done' : 'uncertain'; task.message = confirmed ? '已选课程回读确认成功。' : applied ? '选课申请已提交，等待录取。' : '教务已接受，但已选及申请列表尚未确认，请手动刷新。';
       } else if (result === 'uncertain') { task.state = 'uncertain'; task.message = '教务返回了无法识别的结果，已停止自动重发；请查询已选课程。'; }
-      else { task.state = 'watching'; task.message = '本次选课未获接受，等待下一次余量检查。'; task.nextAt = this.now() + task.interval * 1000; }
+      else { task.state = 'watching'; task.message = selectionMessage(response) || '未能解析教务返回的具体原因。'; task.nextAt = this.now() + task.interval * 1000; }
     } catch (error) { task.state = 'uncertain'; task.message = '请求结果未确认，已停止自动重发；请查询已选课程。'; }
     await this.save(); if (['done', 'uncertain'].includes(task.state)) await this.notify(task, task.state === 'done' ? account.selected.some(c => c.cttId === task.section.cttId) ? '选课成功' : '选课申请已提交' : '选课结果待确认');
   }
