@@ -98,6 +98,23 @@ async function page(name: string, value = view) {
 }
 const click = async (el: Element) =>
   act(async () => (el as HTMLElement).click());
+it.each([
+  ['watching', 99, 0], ['watching', 100, 100], ['watching', 199, 100],
+  ['watching', 200, 200], ['pending', 127, 100], ['paused', 127, 127],
+  ['done', 127, 127], ['captcha', 127, 127], ['uncertain', 127, 127],
+] as const)('shows pickup checks for %s at %i refreshes', async (state, checks, displayed) => {
+  const snapshot = structuredClone(view);
+  Object.assign(snapshot.tasks[0], { state, checks, attempts: 7 });
+  const { el } = await page('tasks', snapshot);
+  expect(el.querySelector('.task')?.textContent).toContain(`已检查 ${displayed} 次`);
+  expect(el.querySelector('.task')?.textContent).not.toContain('已提交');
+});
+it('continues showing submission attempts for direct tasks', async () => {
+  const snapshot = structuredClone(view);
+  Object.assign(snapshot.tasks[0], { mode: 'direct', checks: 127, attempts: 7 });
+  const { el } = await page('tasks', snapshot);
+  expect(el.querySelector('.task')?.textContent).toContain('已提交 7 次');
+});
 it("shows full course/teacher/id labels and requires confirmation for batch starts", async () => {
   vi.spyOn(window, "confirm").mockReturnValue(true);
   const { el, action } = await page("tasks");

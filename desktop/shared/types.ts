@@ -13,6 +13,7 @@ export interface TeachingPlanResult {
 }
 export type Mode = "direct" | "pickup" | "upgrade" | "drop";
 export interface DesktopTask extends SelectionTask {
+  checks?: number;
   once?: boolean;
   mode: Mode;
   candidates: Section[];

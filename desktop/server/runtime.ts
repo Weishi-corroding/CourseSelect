@@ -234,6 +234,7 @@ export class DesktopRuntime {
         task.candidates ??= [task.section];
         task.prerequisites ??= [];
         task.failures ??= 0;
+        task.checks ??= 0;
         if (task.state === "pending") {
           task.state = "uncertain";
           task.message = "上次提交中途退出，请回查已选课程；不会自动重发。";
@@ -458,6 +459,7 @@ export class DesktopRuntime {
       interval: mode === "pickup" || mode === "upgrade" ? this.state.settings.pickupInterval : this.state.settings.interval,
       nextAt: this.now(),
       attempts: 0,
+      checks: 0,
       updatedAt: this.now(),
       message: "计划已保存，尚未启动。",
       prerequisites: [],
@@ -475,6 +477,7 @@ export class DesktopRuntime {
       if (!owner) { owners.set(key, task); delete task.groupedInto; continue; }
       owner.candidates = [...new Map([...owner.candidates, ...task.candidates].map(s => [s.cttId, s])).values()];
       owner.attempts += task.attempts;
+      owner.checks = (owner.checks ?? 0) + (task.checks ?? 0);
       removed.add(task.id);
     }
     this.state.tasks = this.state.tasks.filter(t => !removed.has(t.id));
@@ -669,15 +672,17 @@ export class DesktopRuntime {
             : "选课结果待确认",
       );
   }
-  private async dropTask(task: DesktopTask) {
+  private async dropTask(task: DesktopTask, immediate = false) {
     const account = this.account(task.accountId),
       current = task.current ?? fail("没有待退班级。"),
       key = `${account.id}:${current.courseCode}:${current.classNo}`;
-    const courses = await this.selected(account);
-    if (!courses.some((c) => same(c, current))) {
-      task.dropConfirmed = true;
-      this.state.drops[key] = "done";
-      return;
+    if (!immediate) {
+      const courses = await this.selected(account);
+      if (!courses.some((c) => same(c, current))) {
+        task.dropConfirmed = true;
+        this.state.drops[key] = "done";
+        return;
+      }
     }
     if (this.state.drops[key] === "pending") {
       task.state = "uncertain";
@@ -700,17 +705,21 @@ export class DesktopRuntime {
         return;
       }
       if (result !== "accepted") throw new Error();
-      const enrolled = await this.selected(account);
-      if (enrolled.some((c) => same(c, current))) throw new Error();
+      if (!immediate) {
+        const enrolled = await this.selected(account);
+        if (enrolled.some((c) => same(c, current))) throw new Error();
+      } else {
+        account.selected = account.selected.filter(course => !same(course, current));
+      }
       task.dropConfirmed = true;
       this.state.drops[key] = "done";
       task.state = task.stopRequested ? "paused" : "watching";
-      task.message = "旧课退课已回读确认。";
+      task.message = immediate ? "教务已接受退课，准备提交目标班级。" : "旧课退课已回读确认。";
     } catch {
       task.state = "uncertain";
       task.message = "退课结果未知，已停止后续选课，请回查已选。";
     } finally {
-      await this.save();
+      if (!immediate || !task.dropConfirmed) await this.save();
     }
   }
   private async execute(task: DesktopTask) {
@@ -759,6 +768,7 @@ export class DesktopRuntime {
             "课程选课权限检查未通过。",
           );
         if (!active(task)) return;
+        task.checks = (task.checks ?? 0) + 1;
         const rows = await this.read(account, (c) => c.available(code));
         available.push(
           ...task.candidates.filter(
@@ -780,25 +790,9 @@ export class DesktopRuntime {
         task.message = "所有候选班级暂无余量，继续监控。";
         return;
       }
-      const selected = await this.selected(account);
-      if (!active(task)) return;
-      const already = task.candidates.find((s) =>
-        selected.some((c) => same(c, s)),
-      );
-      if (already) {
-        task.section = already;
-        task.state = "done";
-        task.message = "候选班级已在已选课程中，目标已完成。";
-        return;
-      }
       task.section = chosen;
       if (task.mode === "upgrade" && !task.dropConfirmed) {
-        if (!task.current || !selected.some((c) => same(c, task.current!))) {
-          task.state = "paused";
-          task.message = "原班级已不在已选中，请核对后重新确认升级。";
-          return;
-        }
-        await this.dropTask(task);
+        await this.dropTask(task, true);
         if (!task.dropConfirmed || !active(task)) return;
       }
       await this.submit(task);
@@ -1421,7 +1415,7 @@ export class DesktopRuntime {
         ),
       ].map((key) => this.section(key));
       if (!candidates.length) fail("请选择至少一个升级候选班级。");
-      const enrolled = await this.selected(account);
+      const enrolled = account.selected;
       if (
         body.termId !== undefined &&
         Number(body.termId) !== account.timetable?.termId

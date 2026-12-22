@@ -320,8 +320,10 @@ export default function Workspace({
                 </label>
                 <p>
                   {view.people.find((a) => a.id === task.accountId)?.name} ·{" "}
-                  {labels[task.mode]} · {labels[task.state]} · 已提交{" "}
-                  {task.attempts} 次 · {task.interval} 秒
+                  {labels[task.mode]} · {labels[task.state]} ·{" "}
+                  {task.mode === "pickup"
+                    ? `已检查 ${["watching", "pending"].includes(task.state) ? Math.floor((task.checks ?? 0) / 100) * 100 : (task.checks ?? 0)} 次`
+                    : `已提交 ${task.attempts} 次`} · {task.interval} 秒
                 </p>
                 <p>{task.message}</p>
                 {task.current && (
@@ -396,7 +398,7 @@ export default function Workspace({
         <div className="work-card task-upgrade">
           <h3>多候选升级</h3>
           <p>
-            勾选当前账号的待选班级作为候选，按列表顺序查余量。任一候选有空位后先退旧班级，回读确认后再选入候选；两个操作不能保证同时成功。
+            勾选当前账号的待选班级作为候选，按列表顺序查余量。任一候选有空位后先退旧班级，退课返回成功后直接提交候选；两个操作不能保证同时成功。
           </p>
           <div className="work-row">
             <label>

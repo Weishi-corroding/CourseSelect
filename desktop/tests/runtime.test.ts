@@ -132,6 +132,60 @@ async function env() {
   return { manager, host, fetch, state, plan, start, run };
 }
 describe("desktop parity engine", () => {
+  it('counts each pickup refresh once for merged candidates and preserves the count after stopping and restart', async () => {
+    const e = await env(), task = await e.plan('101'); await e.plan('102');
+    available.mockResolvedValue([]);
+    await e.start([task.id]);
+    for (let i = 0; i < 101; i++) { await e.run(); time += 500; }
+    expect(available).toHaveBeenCalledTimes(101);
+    expect(select).not.toHaveBeenCalled();
+    expect((await e.state()).tasks[0]).toMatchObject({ checks: 101, attempts: 0 });
+    await e.manager.dispatch('/stop-all');
+    const restarted = new DesktopRuntime(e.host, catalog());
+    expect((await restarted.dispatch<DesktopView>('/state')).tasks[0]).toMatchObject({ state: 'paused', checks: 101 });
+  });
+  it('submits a replacement immediately after an accepted drop with no enrollment query in between', async () => {
+    const e = await env(); await e.manager.dispatch('/selected');
+    await e.manager.dispatch('/desktop/upgrade-plan', { currentCttId: '901', cttIds: ['101'], confirm: true });
+    const events: string[] = [], task = (await e.state()).tasks[0];
+    available.mockImplementation(async () => { events.push('available'); return [{ cttId: '101', maxCnt: 30, enrollCnt: 29 }]; });
+    drop.mockImplementation(async () => { events.push('drop'); roster = []; return { success: true }; });
+    select.mockImplementation(async () => { events.push('select'); roster.push({ ...sections[0], credit: '3' }); return { success: true }; });
+    vi.mocked(AcademicClient.prototype.selected).mockImplementation(async () => { events.push('selected'); return { courses: structuredClone(roster), termId: 88 }; });
+    await e.start([task.id]); await e.run();
+    expect(events).toEqual(['available', 'drop', 'select', 'selected']);
+    expect((await e.state()).tasks[0]).toMatchObject({ state: 'done', dropConfirmed: true });
+  });
+  it.each(['rejected', 'unknown', 'lost'])('does not submit a replacement when the upgrade drop is %s', async outcome => {
+    const e = await env(); await e.manager.dispatch('/selected');
+    await e.manager.dispatch('/desktop/upgrade-plan', { currentCttId: '901', cttIds: ['101'], confirm: true });
+    if (outcome === 'lost') drop.mockRejectedValue(new Error('lost response'));
+    else drop.mockResolvedValue(outcome === 'rejected' ? { success: false } : {});
+    const selected = vi.mocked(AcademicClient.prototype.selected); selected.mockClear();
+    await e.start([(await e.state()).tasks[0].id]); await e.run();
+    expect(select).not.toHaveBeenCalled(); expect(selected).not.toHaveBeenCalled();
+    expect((await e.state()).tasks[0].state).toBe(outcome === 'rejected' ? 'failed' : 'uncertain');
+  });
+  it('submits immediately after pickup availability and only reads enrollment after submission', async () => {
+    const e = await env(), task = await e.plan('101');
+    const events: string[] = [];
+    const selected = vi.mocked(AcademicClient.prototype.selected);
+    selected.mockImplementation(async () => { events.push('selected'); return { courses: structuredClone(roster), termId: 88 }; });
+    available.mockImplementation(async () => { events.push('available'); return [{ cttId: '101', maxCnt: 30, enrollCnt: 29 }]; });
+    select.mockImplementation(async () => { events.push('select'); roster.push({ ...sections[0], credit: '3' }); return { success: true }; });
+    await e.start([task.id]); await e.run();
+    expect(events).toEqual(['available', 'select', 'selected']);
+    expect((await e.state()).tasks.find(t => t.id === task.id)?.state).toBe('done');
+  });
+  it('does not query enrollment between finding a vacancy and a rejected pickup submission', async () => {
+    const e = await env(), task = await e.plan('101');
+    const selected = vi.mocked(AcademicClient.prototype.selected); selected.mockClear();
+    select.mockResolvedValue({ success: false, msg: ['录取人数已满，请重选其它课程！'] });
+    await e.start([task.id]); await e.run();
+    expect(select).toHaveBeenCalledExactlyOnceWith('101', '');
+    expect(selected).not.toHaveBeenCalled();
+    expect((await e.state()).tasks.find(t => t.id === task.id)?.message).toBe('录取人数已满，请重选其它课程！');
+  });
   it('clears completed plans in scope while preserving paused plans and one-shot records', async () => {
     const e = await env(), completed = await e.plan('101');
     await e.start([completed.id]); await e.run();
@@ -358,6 +412,7 @@ describe("desktop parity engine", () => {
   });
   it("rejects a one-shot replacement with no seats instead of silently starting a monitor", async () => {
     const e = await env();
+    await e.manager.dispatch("/selected");
     available.mockResolvedValue([]);
     await expect(
       e.manager.dispatch("/upgrade", {
@@ -594,6 +649,7 @@ describe("desktop parity engine", () => {
   });
   it("checks all upgrade candidates, drops only after a vacancy and confirms the replacement", async () => {
     const e = await env();
+    await e.manager.dispatch("/selected");
     available.mockImplementation(async (code) =>
       sections
         .filter((s) => s.courseCode === code)
@@ -621,6 +677,7 @@ describe("desktop parity engine", () => {
   });
   it("never drops an old course when every upgrade candidate is full", async () => {
     const e = await env();
+    await e.manager.dispatch("/selected");
     available.mockResolvedValue([]);
     await e.manager.dispatch("/desktop/upgrade-plan", {
       currentCttId: "901",
