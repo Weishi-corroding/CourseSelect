@@ -67,6 +67,8 @@ const fail = (message: string): never => {
   throw new CourseSelectError("ACADEMIC_INPUT", message);
 };
 const id = () => crypto.randomUUID();
+const courseLogLabel = (section: Pick<Section, "courseName" | "cttId">) =>
+  `${section.courseName?.trim() || "未知课程"} (${section.cttId || "编号未提供"})`;
 const active = (task: DesktopTask) =>
   task.state === "watching" && !task.stopRequested;
 const same = (a: SelectedCourse, b: Section | SelectedCourse) =>
@@ -653,7 +655,7 @@ export class DesktopRuntime {
     task.updatedAt = this.now();
     task.nextAt = this.now() + task.interval * 1000;
     this.log(
-      `${account.name} · ${task.section.courseName} (${task.section.cttId})：${task.message}`,
+      `${account.name} · ${courseLogLabel(task.section)}：${task.message}`,
       task.state === "done"
         ? "success"
         : task.state === "uncertain"
@@ -761,12 +763,12 @@ export class DesktopRuntime {
             }
             throw new CourseSelectError(
               "ACADEMIC_QUERY",
-              "教务提示已选，但未找到候选班级，请核对已选课程。",
+              selectionMessage(access) || "教务提示已选，但未找到候选班级，请核对已选课程。",
             );
           } else if (!access || access.success !== true)
             throw new CourseSelectError(
               "ACADEMIC_QUERY",
-              "课程选课权限检查未通过。",
+              selectionMessage(access) || "教务未返回课程选课权限检查的具体原因。",
             );
           if (!active(task)) return;
           task.checks = (task.checks ?? 0) + 1;
@@ -812,7 +814,7 @@ export class DesktopRuntime {
           ? error.message
           : "读取失败，已退避等待重试。";
       this.log(
-        `${account.name} · ${task.section.cttId}：${task.message}`,
+        `${account.name} · ${courseLogLabel(task.section)}：${task.message}`,
         "error",
       );
     } finally {
@@ -846,7 +848,7 @@ export class DesktopRuntime {
         } else {
           task.message = "定时已触发。";
           this.log(
-            `定时启动：${task.section.courseName} (${task.section.cttId})`,
+            `定时启动：${courseLogLabel(task.section)}`,
           );
         }
         delete task.scheduledAt;
@@ -1655,7 +1657,7 @@ export class DesktopRuntime {
       task.state = "paused";
       task.stopRequested = true;
       task.message = "用户已核对上次未生效，等待重新确认启动。";
-      this.log(`人工核对并解除待确认：${task.section.cttId}`);
+      this.log(`人工核对并解除待确认：${this.account(task.accountId).name} · ${courseLogLabel(task.section)}`);
       return;
     }
     if (path === "/pause") {

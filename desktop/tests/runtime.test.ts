@@ -132,6 +132,29 @@ async function env() {
   return { manager, host, fetch, state, plan, start, run };
 }
 describe("desktop parity engine", () => {
+  it.each([
+    [{ success: false, msg: '选课未开放，请稍后再试。' }, '选课未开放，请稍后再试。'],
+    [{ success: false, msg: ['当前不在选课时间内！', '请查看选课通知。'] }, '当前不在选课时间内！；请查看选课通知。'],
+    [{ success: false, message: '该课程不属于本轮选课任务。' }, '该课程不属于本轮选课任务。'],
+    [{ success: false, msg: [], message: ['不满足选课条件。'] }, '不满足选课条件。'],
+    [{ success: false }, '教务未返回课程选课权限检查的具体原因。'],
+  ])('shows the actual academic access-check message for %j', async (response, expected) => {
+    const e = await env(), task = await e.plan('101');
+    vi.mocked(AcademicClient.prototype.access).mockResolvedValue(response);
+    await e.start([task.id]); await e.run();
+    const state = await e.state();
+    expect(state.tasks[0].message).toBe(expected);
+    expect(state.logs.at(-1)?.message).toContain(expected);
+    expect(state.logs.at(-1)?.message).toBe(`fictional · 测试课程101 (101)：${expected}`);
+    expect(available).not.toHaveBeenCalled(); expect(select).not.toHaveBeenCalled();
+  });
+  it('preserves an already-selected access message when no planned candidate is in the enrollment result', async () => {
+    const e = await env(), task = await e.plan('101');
+    vi.mocked(AcademicClient.prototype.access).mockResolvedValue({ success: false, msg: ['已经选了其他班级，不允许再次选择。'] });
+    await e.start([task.id]); await e.run();
+    expect((await e.state()).tasks[0].message).toBe('已经选了其他班级，不允许再次选择。');
+    expect(select).not.toHaveBeenCalled();
+  });
   it('allows one-shot selection while a monitor is waiting for its next refresh', async () => {
     const e = await env(), monitor = await e.plan('101');
     await e.start([monitor.id]);
