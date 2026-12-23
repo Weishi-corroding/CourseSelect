@@ -138,20 +138,24 @@ describe("desktop parity engine", () => {
     [{ success: false, message: '该课程不属于本轮选课任务。' }, '该课程不属于本轮选课任务。'],
     [{ success: false, msg: [], message: ['不满足选课条件。'] }, '不满足选课条件。'],
     [{ success: false }, '教务未返回课程选课权限检查的具体原因。'],
-  ])('shows the actual academic access-check message for %j', async (response, expected) => {
-    const e = await env(), task = await e.plan('101');
+  ])('shows the actual upgrade access-check message for %j', async (response, expected) => {
+    const e = await env();
+    await e.manager.dispatch('/selected');
+    await e.manager.dispatch('/desktop/upgrade-plan', { currentCttId: '901', cttIds: ['101'], confirm: true });
     vi.mocked(AcademicClient.prototype.access).mockResolvedValue(response);
-    await e.start([task.id]); await e.run();
+    await e.start([(await e.state()).tasks[0].id]); await e.run();
     const state = await e.state();
     expect(state.tasks[0].message).toBe(expected);
     expect(state.logs.at(-1)?.message).toContain(expected);
     expect(state.logs.at(-1)?.message).toBe(`fictional · 测试课程101 (101)：${expected}`);
-    expect(available).not.toHaveBeenCalled(); expect(select).not.toHaveBeenCalled();
+    expect(available).not.toHaveBeenCalled(); expect(select).not.toHaveBeenCalled(); expect(drop).not.toHaveBeenCalled();
   });
   it('preserves an already-selected access message when no planned candidate is in the enrollment result', async () => {
-    const e = await env(), task = await e.plan('101');
+    const e = await env();
+    await e.manager.dispatch('/selected');
+    await e.manager.dispatch('/desktop/upgrade-plan', { currentCttId: '901', cttIds: ['101'], confirm: true });
     vi.mocked(AcademicClient.prototype.access).mockResolvedValue({ success: false, msg: ['已经选了其他班级，不允许再次选择。'] });
-    await e.start([task.id]); await e.run();
+    await e.start([(await e.state()).tasks[0].id]); await e.run();
     expect((await e.state()).tasks[0].message).toBe('已经选了其他班级，不允许再次选择。');
     expect(select).not.toHaveBeenCalled();
   });
@@ -272,15 +276,65 @@ describe("desktop parity engine", () => {
   });
   it('counts each pickup refresh once for merged candidates and preserves the count after stopping and restart', async () => {
     const e = await env(), task = await e.plan('101'); await e.plan('102');
-    available.mockResolvedValue([]);
+    available.mockResolvedValue([101, 102].map(cttId => ({ cttId, maxCnt: 30, enrollCnt: 30 })));
     await e.start([task.id]);
+    const write = vi.spyOn(e.host.storage, 'write');
     for (let i = 0; i < 101; i++) { await e.run(); time += 500; }
     expect(available).toHaveBeenCalledTimes(101);
+    expect(AcademicClient.prototype.access).not.toHaveBeenCalled();
+    expect(write).not.toHaveBeenCalled();
     expect(select).not.toHaveBeenCalled();
     expect((await e.state()).tasks[0]).toMatchObject({ checks: 101, attempts: 0 });
     await e.manager.dispatch('/stop-all');
+    expect(write).toHaveBeenCalledOnce();
     const restarted = new DesktopRuntime(e.host, catalog());
     expect((await restarted.dispatch<DesktopView>('/state')).tasks[0]).toMatchObject({ state: 'paused', checks: 101 });
+  });
+  it('counts response time toward the pickup period and resumes normal polling after an initACC error', async () => {
+    const e = await env(), task = await e.plan('101');
+    available.mockRestore();
+    await e.start([task.id], { pickupInterval: 0.1 });
+    const started = time, calls: number[] = [];
+    e.fetch.mockImplementation(async (url) => {
+      if (!String(url).endsWith('/initACC')) throw new Error('Unexpected request');
+      calls.push(time - started);
+      time += 65;
+      return Response.json(calls.length === 1
+        ? { success: false, msg: ['当前不在选课时间内！'] }
+        : { success: true, aaData: [{ cttId: 101, maxCnt: 36, enrollCnt: 36 }] });
+    });
+    const write = vi.spyOn(e.host.storage, 'write');
+    await e.run();
+    expect((await e.state()).tasks[0].message).toBe('当前不在选课时间内！');
+    time += 4999; await e.run();
+    expect(calls).toEqual([0]);
+    time += 1; await e.run();
+    time += 34; await e.run();
+    expect(calls).toEqual([0, 5065]);
+    time += 1; await e.run();
+    expect(calls).toEqual([0, 5065, 5165]);
+    expect(write).not.toHaveBeenCalled();
+    expect(select).not.toHaveBeenCalled();
+  });
+  it('keeps a pickup on its scheduled clock across timer jitter and skips missed rounds', async () => {
+    const e = await env(), task = await e.plan('101');
+    await e.start([task.id], { pickupInterval: 0.1 });
+    const base = time;
+    available.mockImplementation(async () => {
+      time += 55;
+      return [{ cttId: 101, maxCnt: 36, enrollCnt: 36 }];
+    });
+    for (const [target, actual] of [[100, 110], [200, 201], [300, 309], [400, 820]]) {
+      time = base + actual;
+      await e.manager.tick(base + target);
+      await e.manager.drain();
+    }
+    expect(available).toHaveBeenCalledTimes(4);
+    await e.run();
+    expect(available).toHaveBeenCalledTimes(4);
+    time = base + 920;
+    await e.run();
+    expect(available).toHaveBeenCalledTimes(5);
   });
   it('submits a replacement immediately after an accepted drop with no enrollment query in between', async () => {
     const e = await env(); await e.manager.dispatch('/selected');
@@ -762,6 +816,100 @@ describe("desktop parity engine", () => {
     available.mockResolvedValue([{ cttId: '101', maxCnt: 30, enrollCnt: 30 }, { cttId: '102', maxCnt: 30, enrollCnt: 29 }]);
     await e.run();
     expect(available).toHaveBeenCalledTimes(2); expect(select).toHaveBeenCalledExactlyOnceWith('102', '');
+  });
+  it.each([
+    { targets: ['102', '101'], expected: ['101', '102'] },
+    { targets: ['101'], expected: ['101'] },
+    { targets: ['102'], expected: ['102'] },
+  ])('matches numeric availability rows to $targets through the HTTP client across repeated rounds', async ({ targets, expected }) => {
+    vi.mocked(AcademicClient.prototype.access).mockRestore();
+    available.mockRestore();
+    select.mockRestore();
+    const e = await env();
+    for (const id of targets) await e.plan(id);
+    const [task] = (await e.state()).tasks;
+    await e.start([task.id]);
+    const submitted: string[] = [], polls: string[] = [];
+    let vacant: number | undefined;
+    e.fetch.mockImplementation(async (url, init) => {
+      const path = new URL(String(url)).pathname;
+      const fields = new URLSearchParams(String(init?.body));
+      if (path.endsWith('/initACC')) {
+        polls.push(fields.get('courseCode')!);
+        // An unplanned section always has seats. The API sorts by class, not plan order.
+        return Response.json({ success: true, aaData: [
+          { cttId: 100, maxCnt: 36, enrollCnt: 32 },
+          ...[101, 102].map(cttId => ({ cttId, maxCnt: 36, enrollCnt: vacant === cttId ? 35 : 36 })),
+        ] });
+      }
+      if (path.endsWith('/scSubmit')) {
+        submitted.push(fields.get('cttId')!);
+        return Response.json({ success: false, msg: ['录取人数已满'] });
+      }
+      throw new Error('Unexpected request');
+    });
+    for (vacant of [undefined, 101, 102, undefined]) {
+      await e.run();
+      time += 1000;
+    }
+    expect(polls).toEqual(['C1', 'C1', 'C1', 'C1']);
+    expect(submitted).toEqual(expected);
+    expect((await e.state()).tasks).toMatchObject([
+      { state: 'watching', checks: 4, failures: 0, attempts: expected.length },
+    ]);
+  });
+  it('rotates among vacant pickup candidates after explicit rejections without reordering the plan', async () => {
+    const e = await env(), task = await e.plan('101');
+    await e.plan('102');
+    select.mockResolvedValue({ success: false, msg: '此班不允许选课' });
+    await e.start([task.id]);
+    for (let i = 0; i < 3; i++) { await e.run(); time += 1000; }
+    expect(select.mock.calls.map(call => call[0])).toEqual(['101', '102', '101']);
+    expect(available).toHaveBeenCalledTimes(3);
+    expect((await e.state()).tasks[0].candidates.map(c => c.cttId)).toEqual(['101', '102']);
+    available.mockResolvedValue([{ cttId: 101, maxCnt: 30, enrollCnt: 29 }]);
+    await e.run();
+    expect(select).toHaveBeenLastCalledWith('101', '');
+    expect(select).toHaveBeenCalledTimes(4);
+  });
+  it('reports missing or invalid candidate data without hiding another valid vacancy or flooding logs', async () => {
+    const e = await env(), task = await e.plan('101');
+    await e.plan('102');
+    await e.start([task.id]);
+    available.mockResolvedValue([{ cttId: 102, maxCnt: 30, enrollCnt: 30 }]);
+    for (let i = 0; i < 2; i++) { await e.run(); time += 1000; }
+    const state = await e.state();
+    expect(state.tasks[0].message).toContain('未返回有效余位数据：101');
+    expect(state.logs.filter(l => l.message.includes('未返回有效余位数据'))).toHaveLength(1);
+    available.mockResolvedValue([
+      { cttId: 101, maxCnt: 30, enrollCnt: null as unknown as number },
+      { cttId: 102, maxCnt: 30, enrollCnt: 29 },
+    ]);
+    await e.run();
+    expect(select).toHaveBeenCalledExactlyOnceWith('102', '');
+  });
+  it('does not duplicate a merged pickup poll when repeated ticks overlap a slow availability response', async () => {
+    const e = await env(), task = await e.plan('101'); await e.plan('102');
+    let release!: () => void;
+    const waiting = new Promise<void>(resolve => { release = resolve; });
+    available.mockImplementation(async () => {
+      await waiting;
+      return [{ cttId: '101', maxCnt: 30, enrollCnt: 30 }, { cttId: '102', maxCnt: 30, enrollCnt: 29 }];
+    });
+    await e.start([task.id]); await e.manager.tick();
+    try {
+      await vi.waitFor(() => expect(available).toHaveBeenCalledOnce());
+      for (let i = 0; i < 10; i++) { time += 1000; await e.manager.tick(); }
+      expect(available).toHaveBeenCalledOnce();
+      expect(AcademicClient.prototype.access).not.toHaveBeenCalled();
+      expect(select).not.toHaveBeenCalled();
+      expect((await e.state()).running).toBe(1);
+    } finally { release(); await e.manager.drain(); }
+    await e.manager.tick(); await e.manager.drain();
+    expect(available).toHaveBeenCalledOnce();
+    expect(select).toHaveBeenCalledExactlyOnceWith('102', '');
+    expect((await e.state()).tasks).toHaveLength(1);
+    expect((await e.state()).tasks[0]).toMatchObject({ state: 'done', checks: 1, attempts: 1 });
   });
   it('runs same-course teaching classes concurrently only after selecting direct mode', async () => {
     const e = await env();

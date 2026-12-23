@@ -1,177 +1,191 @@
-import { createHash } from 'node:crypto';
-import { Agent, request as httpRequest } from 'node:http';
-import { AcademicClient, CourseSelectError } from '../../typescript/src/client';
-import { CAS, JW } from '../../typescript/src/webproxy';
-import type { LoginChallenge } from '../../typescript/src/types';
-import type { SerializedCookieJar } from 'tough-cookie';
+import { connect as connectTls } from 'node:tls';
+import { Agent, fetch as pooledFetch } from 'undici';
+import { SocksClient } from 'socks';
+import { CourseSelectError } from '../../typescript/src/client';
+import { CAS, JW, WEBPROXY } from '../../typescript/src/webproxy';
+import type { VpnView } from '../shared/types';
 
 export const VPN_HOST = 'vvpn.dhu.edu.cn';
-export interface VpnConnection {
-  fetch: typeof fetch;
-  login(username: string, password: string): Promise<void>;
-  challenge(): LoginChallenge | undefined;
+const destinations = new Set([CAS, JW, WEBPROXY]);
+interface Transport { fetch: typeof fetch; close(): Promise<void> }
+export interface DesktopVpn {
+  view(): VpnView;
+  login(accountId: string, username: string, password: string): Promise<void>;
   verify(code: string): Promise<void>;
+  disconnect(): Promise<void>;
+  fetch: typeof fetch;
   close(): Promise<void>;
 }
-export interface VpnProvider {
-  account(id: string): VpnConnection;
-  close(): Promise<void>;
-}
-export interface BrokerReply {
-  ok: boolean;
-  error?: string;
-  state?: 'connected' | 'challenge' | 'idle';
-  expiresAt?: number;
-  response?: { status: number; headers: [string, string][]; body: string };
-}
-export type BrokerCall = (value: Record<string, unknown>, signal?: AbortSignal) => Promise<BrokerReply>;
-const errors: Record<string, [string, string]> = {
-  AUTH: ['ACADEMIC_LOGIN', 'VPN 账号或密码验证失败。'],
-  VERIFY: ['ACADEMIC_VERIFICATION', 'VPN 验证码未通过，请重试。'],
-  EXPIRED: ['ACADEMIC_VERIFICATION', 'VPN 验证已过期，请重新登录。'],
-  CAPACITY: ['ACADEMIC_VPN', 'VPN 资源已达到服务器限额，请稍后再试。'],
-  DOWN: ['ACADEMIC_SESSION', '该账号的 VPN 隧道已断开，请重新登录。'],
-  NETWORK: ['ACADEMIC_NETWORK', 'VPN 请求未完成，请检查连接后重试。'],
-  UNSUPPORTED: ['ACADEMIC_VERIFICATION', 'VPN 要求的验证方式暂不支持，请使用 WebProxy。'],
-};
-function checked(value: BrokerReply): BrokerReply {
-  if (!value || typeof value !== 'object' || typeof value.ok !== 'boolean') throw new CourseSelectError('ACADEMIC_VPN', 'VPN 服务返回格式无效。');
-  if (!value.ok) {
-    const [code, message] = errors[value.error ?? ''] ?? ['ACADEMIC_VPN', 'VPN 服务暂时不可用。'];
-    throw new CourseSelectError(code, message);
-  }
-  return value;
-}
 
-export function createBrokerCall(socketPath: string): { call: BrokerCall; close(): void } {
-  if (!socketPath.startsWith('/')) throw new Error('VPN socket must be an absolute Unix socket path.');
-  const agent = new Agent({ keepAlive: true, maxSockets: Infinity, maxFreeSockets: 16 });
-  return {
-    close: () => agent.destroy(),
-    call: (value, signal) => new Promise((resolve, reject) => {
-      const bytes = Buffer.from(JSON.stringify(value));
-      const fail = () => reject(new CourseSelectError('ACADEMIC_NETWORK', 'VPN 本地服务连接未完成，请检查 VPN 服务。'));
-      const req = httpRequest({ socketPath, path: '/rpc', method: 'POST', agent, signal,
-        headers: { 'Content-Type': 'application/json', 'Content-Length': bytes.length } }, res => {
-        const chunks: Buffer[] = []; let size = 0;
-        res.on('data', (chunk: Buffer) => {
-          size += chunk.length;
-          if (size > 24 * 1024 * 1024) { res.destroy(); req.destroy(); fail(); }
-          else chunks.push(chunk);
-        });
-        res.on('error', fail);
-        res.on('end', () => {
-          if (res.statusCode !== 200) { fail(); return; }
-          try { resolve(JSON.parse(Buffer.concat(chunks).toString('utf8')) as BrokerReply); }
-          catch { fail(); }
-        });
-      });
-      req.on('error', error => { if (signal?.aborted) reject(error); else fail(); });
-      req.setTimeout(70_000, () => req.destroy());
-      req.end(bytes);
-    }),
-  };
-}
-
-export function createVpnProvider(owner: string, call: BrokerCall, permitted: () => Promise<boolean> = async () => true): VpnProvider {
-  const accounts = new Map<string, VpnConnection>();
-  return {
-    account(id) {
-      let connection = accounts.get(id);
-      if (connection) return connection;
-      const key = createHash('sha256').update(owner + '\0' + id).digest('hex');
-      let pending: LoginChallenge | undefined;
-      let opened = false;
-      let closing: Promise<void> | undefined;
-      async function invoke(action: string, data: Record<string, unknown> = {}, signal?: AbortSignal) {
-        if (action !== 'close' && !await permitted()) throw new CourseSelectError('ACADEMIC_SESSION', '统一账号已到期、停用或无课程权限，任务已停止。');
-        return checked(await call({ key, action, host: VPN_HOST, ...data }, signal));
+// DNS resolution happens in the SOCKS server inside the VPN container.
+// TLS is still verified by Node against the original school hostname.
+export function createSocksTransport(port: number): Transport {
+  const agent = new Agent({ keepAliveTimeout: 60_000, maxResponseSize: 24 * 1024 * 1024,
+    connect(options, callback) {
+      if (options.protocol !== 'https:' || !destinations.has(`https://${options.hostname}`) || Number(options.port || 443) !== 443) {
+        callback(new Error('Unsupported VPN destination'), null); return;
       }
-      function connected(value: BrokerReply) {
-        if (value.state === 'challenge' && Number.isFinite(value.expiresAt) && value.expiresAt! > Date.now()) {
-          pending = { method: 'workwechat', source: 'vpn', sent: true, canResend: false, resendAt: 0, expiresAt: value.expiresAt! };
-          throw new CourseSelectError('ACADEMIC_MFA_REQUIRED', '请在账号页输入学校 VPN 要求的企业微信验证码。');
-        }
-        if (value.state !== 'connected') throw new CourseSelectError('ACADEMIC_VPN', 'VPN 尚未建立，未发出教务请求。');
-        pending = undefined;
-      }
-      connection = {
-        async login(username, password) {
-          await closing;
-          opened = true; pending = undefined;
-          connected(await invoke('login', { username, password }));
-        },
-        challenge() {
-          if (pending && pending.expiresAt <= Date.now()) pending = undefined;
-          return pending ? { ...pending } : undefined;
-        },
-        async verify(code) {
-          if (!pending || pending.expiresAt <= Date.now()) throw new CourseSelectError('ACADEMIC_VERIFICATION', 'VPN 验证已过期，请重新登录。');
-          if (!/^\d{6}$/.test(code)) throw new CourseSelectError('ACADEMIC_VERIFICATION', '请输入六位企业微信验证码。');
-          connected(await invoke('verify', { code }));
-        },
-        async close() {
-          pending = undefined;
-          if (closing) { await closing; return; }
-          if (opened) {
-            closing = invoke('close').then(() => { opened = false; }).finally(() => { closing = undefined; });
-            await closing;
-          }
-        },
-        async fetch(input, init) {
-          const req = new Request(input, init);
-          const url = new URL(req.url);
-          if (![CAS, JW].includes(url.origin) || url.username || url.password) throw new CourseSelectError('ACADEMIC_REDIRECT', 'VPN 仅允许连接学校认证和教务系统。');
-          const body = Buffer.from(await req.arrayBuffer());
-          if (body.length > 2 * 1024 * 1024) throw new CourseSelectError('ACADEMIC_INPUT', 'VPN 请求内容过大。');
-          const result = await invoke('request', { request: { url: url.href, method: req.method,
-            headers: [...req.headers], body: body.toString('base64') } }, req.signal);
-          const data = result.response;
-          if (!data || !Number.isInteger(data.status) || data.status < 200 || data.status > 599 || !Array.isArray(data.headers) || typeof data.body !== 'string')
-            throw new CourseSelectError('ACADEMIC_NETWORK', 'VPN 教务响应格式无效。');
-          const response = new Response([204, 205, 304].includes(data.status) ? null : Buffer.from(data.body, 'base64'), { status: data.status, headers: data.headers });
-          Object.defineProperty(response, 'url', { value: url.href });
-          return response;
-        },
-      };
-      accounts.set(id, connection);
-      return connection;
+      void SocksClient.createConnection({ proxy: { host: '127.0.0.1', port, type: 5 }, command: 'connect',
+        destination: { host: options.hostname, port: 443 }, timeout: 15_000,
+      }).then(({ socket }) => {
+        const tls = connectTls({ socket, servername: options.hostname, rejectUnauthorized: true, ALPNProtocols: ['http/1.1'] });
+        tls.setTimeout(15_000, () => tls.destroy(new Error('VPN TLS connection timeout')));
+        const failed = (error: Error) => callback(error, null);
+        tls.once('error', failed);
+        tls.once('secureConnect', () => { tls.setTimeout(0); tls.removeListener('error', failed); callback(null, tls); });
+      }, error => callback(error instanceof Error ? error : new Error('VPN connection failed'), null));
     },
-    async close() { await Promise.all([...accounts.values()].map(c => c.close())); accounts.clear(); },
+  });
+  return {
+    async fetch(input, init) {
+      const req = new Request(input, init), url = new URL(req.url);
+      if (!destinations.has(url.origin) || url.username || url.password) throw new CourseSelectError('ACADEMIC_REDIRECT', 'VPN 仅支持学校认证、教务与 WebProxy 地址。');
+      const body = ['GET', 'HEAD'].includes(req.method) ? undefined : Buffer.from(await req.arrayBuffer());
+      const result = await pooledFetch(req.url, { method: req.method, headers: [...req.headers], body,
+        dispatcher: agent, redirect: 'manual', signal: req.signal });
+      const headers = new Headers();
+      for (const [key, value] of result.headers) if (key !== 'set-cookie') headers.append(key, value);
+      for (const cookie of result.headers.getSetCookie()) headers.append('set-cookie', cookie);
+      const response = new Response(req.method === 'HEAD' || [204, 205, 304].includes(result.status) ? null : await result.arrayBuffer(),
+        { status: result.status, statusText: result.statusText, headers });
+      Object.defineProperty(response, 'url', { value: req.url });
+      return response;
+    },
+    close: () => agent.destroy(),
   };
 }
 
-export class VpnAcademicClient extends AcademicClient {
-  private credentials?: { username: string; password: string; expiresAt: number };
-  private expiry?: ReturnType<typeof setTimeout>;
-  constructor(private vpn: VpnConnection, cookies?: SerializedCookieJar) { super(vpn.fetch, cookies, 'direct'); }
-  override challenge() { return this.vpn.challenge() ?? super.challenge(); }
-  override async login(username: string, password: string) {
-    this.forgetCredentials();
-    this.credentials = { username, password, expiresAt: Date.now() + 5 * 60_000 };
-    this.expiry = setTimeout(() => { this.forgetCredentials(); void this.vpn.close().catch(() => {}); }, 5 * 60_000);
-    this.expiry.unref?.();
+interface Options {
+  apiUrl?: string;
+  socksPort?: number;
+  control?: typeof fetch;
+  direct?: typeof fetch;
+  transport?: () => Transport;
+  pollMs?: number;
+  timeoutMs?: number;
+  monitorMs?: number;
+}
+export function createDesktopVpn(options: Options = {}): DesktopVpn {
+  const endpoint = new URL(options.apiUrl ?? 'http://127.0.0.1:31081');
+  if (endpoint.protocol !== 'http:' || !['127.0.0.1', 'localhost'].includes(endpoint.hostname) || endpoint.pathname !== '/' || endpoint.search || endpoint.hash || endpoint.username || endpoint.password)
+    throw new Error('VPN 管理接口必须是本机 HTTP 根地址。');
+  const port = options.socksPort ?? 31080;
+  if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error('VPN SOCKS 端口无效。');
+  const control = options.control ?? globalThis.fetch, direct = options.direct ?? globalThis.fetch;
+  let state: VpnView = { status: 'idle', host: VPN_HOST, routing: false };
+  let transport: Transport | undefined, owned = false, queue: Promise<unknown> = Promise.resolve();
+  let monitor: ReturnType<typeof setInterval> | undefined, expiry: ReturnType<typeof setTimeout> | undefined;
+  let checking = false, closed = false;
+  function exclusive(work: () => Promise<void>) {
+    const result = queue.catch(() => {}).then(work); queue = result; return result;
+  }
+  async function api(path: string, body?: Record<string, unknown>) {
     try {
-      await this.vpn.login(username, password);
-      await super.login(username, password);
-      this.forgetCredentials();
-    } catch (error) {
-      if (!(error instanceof CourseSelectError && error.code === 'ACADEMIC_MFA_REQUIRED')) this.forgetCredentials();
-      throw error;
+      const response = await control(new URL('/api/vpn/' + path, endpoint), {
+        method: body ? 'POST' : 'GET', redirect: 'error', signal: AbortSignal.timeout(12_000),
+        ...(body ? { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) } : {}),
+      });
+      if (!response.ok) throw new Error();
+      const value = await response.json();
+      if (!value || typeof value !== 'object' || value.error) throw new Error();
+      return value as { status?: string; pending_prompt?: string; connected?: boolean; gost?: string };
+    } catch { throw new CourseSelectError('ACADEMIC_VPN', '无法连接本机 VPN 服务，请确认 isec2socks 已启动。'); }
+  }
+  async function destroyTransport() { const current = transport; transport = undefined; await current?.close().catch(() => {}); }
+  function stopTimers() { clearInterval(monitor); clearTimeout(expiry); monitor = undefined; expiry = undefined; }
+  function failed(message: string) {
+    state = { ...state, status: 'failed', error: message }; delete state.expiresAt;
+    stopTimers(); void destroyTransport();
+  }
+  function connected() {
+    stopTimers(); state = { ...state, status: 'connected', routing: true }; delete state.error; delete state.expiresAt;
+    monitor = setInterval(() => {
+      if (checking || state.status !== 'connected') return;
+      checking = true;
+      void api('status').then(value => {
+        if (!value.connected || value.gost !== 'RUNNING') failed('VPN 隧道已断开，请重新登录 VPN；教务请求不会自动改走公网。');
+      }, () => failed('本机 VPN 服务已断开，请重新启动并登录。')).finally(() => { checking = false; });
+    }, options.monitorMs ?? 2000);
+    monitor.unref?.();
+  }
+  async function wait() {
+    const deadline = Date.now() + (options.timeoutMs ?? 55_000);
+    while (Date.now() < deadline && !closed) {
+      const value = await api('status');
+      if (value.connected && value.gost === 'RUNNING') { connected(); return; }
+      if (value.status === 'waiting_input') {
+        if (!/verification\s*code|second.factor|验证码|额外凭据/i.test(value.pending_prompt ?? ''))
+          throw new CourseSelectError('ACADEMIC_VPN', '学校 VPN 要求其他交互，请在 isec2socks 页面处理后重试。');
+        state = { ...state, status: 'verification', expiresAt: state.expiresAt ?? Date.now() + 5 * 60_000 };
+        clearTimeout(expiry);
+        expiry = setTimeout(() => { void exclusive(async () => {
+          if (state.status !== 'verification') return;
+          await api('off', {}).catch(() => {}); owned = false;
+          failed('VPN 验证码等待已过期，请重新登录。');
+        }); }, Math.max(0, state.expiresAt! - Date.now())); expiry.unref?.();
+        return;
+      }
+      if (value.status === 'failed' || value.status === 'idle') throw new CourseSelectError('ACADEMIC_VPN', 'VPN 登录未成功，请检查账号、密码或验证码后重试。');
+      await new Promise(resolve => setTimeout(resolve, options.pollMs ?? 250));
+    }
+    throw new CourseSelectError('ACADEMIC_VPN', '等待 VPN 隧道超时，请重新登录。');
+  }
+  async function attempt(work: () => Promise<void>) {
+    try { await work(); }
+    catch (error) {
+      if (owned) { await api('off', {}).catch(() => {}); owned = false; }
+      failed(error instanceof CourseSelectError ? error.message : 'VPN 登录未完成，请重试。');
+      throw error instanceof CourseSelectError ? error : new CourseSelectError('ACADEMIC_VPN', state.error!);
     }
   }
-  override async sendLoginCode() {
-    if (this.vpn.challenge()) throw new CourseSelectError('ACADEMIC_VERIFICATION', 'VPN 验证码由学校登录流程发送；需要重发时请取消后重新登录。');
-    await super.sendLoginCode();
-  }
-  override async verifyLoginCode(code: string) {
-    if (!this.vpn.challenge()) { await super.verifyLoginCode(code); return; }
-    const credentials = this.credentials;
-    if (!credentials || credentials.expiresAt <= Date.now()) { this.forgetCredentials(); throw new CourseSelectError('ACADEMIC_VERIFICATION', 'VPN 验证已过期，请重新登录。'); }
-    await this.vpn.verify(code);
-    try { await super.login(credentials.username, credentials.password); }
-    finally { this.forgetCredentials(); }
-  }
-  private forgetCredentials() { this.credentials = undefined; clearTimeout(this.expiry); this.expiry = undefined; }
-  override async close() { this.forgetCredentials(); await super.close(); await this.vpn.close(); }
+  const service: DesktopVpn = {
+    view: () => ({ ...state }),
+    login: (accountId, username, password) => exclusive(async () => {
+      if (state.status === 'verification' || state.status === 'connecting')
+        throw new CourseSelectError('ACADEMIC_VPN', 'VPN 登录正在进行，请先完成验证或取消。');
+      return attempt(async () => {
+      if (closed) throw new CourseSelectError('ACADEMIC_VPN', 'VPN 控制器已关闭。');
+      const existing = await api('status');
+      if (existing.connected && existing.gost === 'RUNNING') { connected(); return; }
+      if (existing.status === 'connecting' || existing.status === 'waiting_input')
+        throw new CourseSelectError('ACADEMIC_VPN', '本机已有 VPN 登录正在进行，请先完成验证或取消。');
+      if (existing.status === 'failed') await api('off', {});
+      stopTimers(); state = { status: 'connecting', host: VPN_HOST, accountId, routing: state.routing };
+      owned = true;
+      await api('connect', { host: VPN_HOST, user: username, password });
+      await wait();
+      });
+    }),
+    verify: code => exclusive(async () => {
+      if (state.status !== 'verification' || !state.expiresAt || state.expiresAt <= Date.now())
+        throw new CourseSelectError('ACADEMIC_VERIFICATION', 'VPN 验证已过期，请重新登录。');
+      if (!/^\d{6}$/.test(code)) throw new CourseSelectError('ACADEMIC_VERIFICATION', '请输入六位企业微信验证码。');
+      return attempt(async () => {
+      state = { ...state, status: 'connecting' };
+      await api('input', { value: code }); await wait();
+      });
+    }),
+    disconnect: () => exclusive(async () => {
+      stopTimers(); await destroyTransport();
+      try { await api('off', {}); owned = false; state = { status: 'idle', host: VPN_HOST, routing: false }; }
+      catch (error) { state = { status: 'failed', host: VPN_HOST, routing: false, error: 'VPN 服务未响应，已恢复原有连接方式；请检查本机 VPN 状态。' }; throw error; }
+    }),
+    async fetch(input, init) {
+      const url = new URL(input instanceof Request ? input.url : String(input));
+      if (!state.routing || !destinations.has(url.origin)) return direct(input, init);
+      if (state.status !== 'connected') throw new CourseSelectError('ACADEMIC_NETWORK', 'VPN 已断开，请重新登录 VPN 或主动断开后使用原连接方式。');
+      transport ??= options.transport?.() ?? createSocksTransport(port);
+      try { return await transport.fetch(input, init); }
+      catch {
+        failed('通过 VPN 的教务连接未完成，请检查 VPN 状态后重试。');
+        throw new CourseSelectError('ACADEMIC_NETWORK', state.error!);
+      }
+    },
+    async close() {
+      closed = true; stopTimers();
+      await queue.catch(() => {}); await destroyTransport();
+      if (owned) await api('off', {}).catch(() => {});
+    },
+  };
+  return service;
 }

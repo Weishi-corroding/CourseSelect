@@ -25,23 +25,22 @@ export default function WebProxyVerification({ accounts, act }: {
   }
   return <>{pending.map(account => {
     const challenge = account.loginChallenge!;
-    const name = challenge.source === 'vpn' ? 'VPN' : 'WebProxy';
     const expired = now >= challenge.expiresAt;
     const wait = Math.max(0, Math.ceil((challenge.resendAt - now) / 1000));
     return <form className="work-card cs-login-verification" key={account.id} aria-label={account.username + ' 企业微信验证'}
       onSubmit={event => { event.preventDefault(); void submit('/login/verify', account.id); }}>
-      <h3>{account.username} · {name} 登录验证</h3>
-      <p>{expired ? '本次验证已过期，请取消后重新输入密码登录。' : challenge.source === 'vpn' ? '请查看企业微信消息，输入学校 VPN 要求的验证码以继续登录。' : '密码已验证。请发送企业微信验证码，收到后输入以完成登录。'}</p>
+      <h3>{account.username} · WebProxy 登录验证</h3>
+      <p>{expired ? '本次验证已过期，请取消后重新输入密码登录。' : '密码已验证。请发送企业微信验证码，收到后输入以完成登录。'}</p>
       <div className="work-row cs-actions">
-        {challenge.canResend !== false && <button type="button" disabled={busy || expired || wait > 0} onClick={() => void submit('/login/code', account.id)}>
+        <button type="button" disabled={busy || expired || wait > 0} onClick={() => void submit('/login/code', account.id)}>
           {wait ? `${wait} 秒后可重发` : challenge.sent ? '重新发送企业微信验证码' : '发送企业微信验证码'}
-        </button>}
+        </button>
         <label>企业微信验证码
           <input aria-label={account.username + ' 企业微信验证码'} type="password" inputMode="numeric" autoComplete="one-time-code"
             maxLength={6} value={codes[account.id] ?? ''} disabled={busy || expired || !challenge.sent}
             onChange={event => setCodes(old => ({ ...old, [account.id]: event.target.value.replace(/\D/g, '').slice(0, 6) }))} />
         </label>
-        <button type="submit" disabled={busy || expired || !challenge.sent || !/^\d{6}$/.test(codes[account.id] ?? '')}>完成 {name} 登录</button>
+        <button type="submit" disabled={busy || expired || !challenge.sent || !/^\d{6}$/.test(codes[account.id] ?? '')}>完成 WebProxy 登录</button>
         <button type="button" disabled={busy} onClick={() => void submit('/login/cancel', account.id)}>取消验证</button>
       </div>
     </form>;

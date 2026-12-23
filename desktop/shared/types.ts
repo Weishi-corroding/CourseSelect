@@ -14,6 +14,7 @@ export interface TeachingPlanResult {
 export type Mode = "direct" | "pickup" | "upgrade" | "drop";
 export interface DesktopTask extends SelectionTask {
   checks?: number;
+  pickupAfter?: string;
   once?: boolean;
   mode: Mode;
   candidates: Section[];
@@ -30,7 +31,7 @@ export interface Log {
   message: string;
 }
 export interface DesktopView extends CourseSelectView {
-  vpnAvailable?: boolean;
+  vpn?: VpnView;
   catalogInfo: { termId: number; termName: string; recordedAt: string };
   tasks: DesktopTask[];
   people: {
@@ -55,6 +56,14 @@ export interface DesktopView extends CourseSelectView {
     total: number;
     message: string;
   };
+}
+export interface VpnView {
+  status: "idle" | "connecting" | "verification" | "connected" | "failed";
+  host: string;
+  routing: boolean;
+  accountId?: string;
+  expiresAt?: number;
+  error?: string;
 }
 export interface Notice {
   id: number;

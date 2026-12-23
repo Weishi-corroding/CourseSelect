@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
-import type { CourseSelectView, Section, SelectionTask, SelectedSemesterView } from './types';
+import type { CourseSelectView, Section, SelectionTask, SelectedSemesterView, ConnectionMode } from './types';
 import { catalogPage, filterClassSections } from './catalog';
 import { catalogMeta } from './snapshot';
 import { semesterName } from './semester';
@@ -16,6 +16,7 @@ export interface CourseSelectPanelProps { currentAccountId?: string; request<T>(
 export default function CourseSelectPanel({ currentAccountId, request, onError, onClearError, onCatalogChange, platform = 'android', catalogInfo }: CourseSelectPanelProps) {
   const [state, setState] = useState(empty), [tab, setTab] = useState<'selected' | 'catalog' | 'scheduler' | 'tasks'>('catalog');
   const [username, setUsername] = useState(''), [password, setPassword] = useState(''), [remember, setRemember] = useState(false);
+  const [connectionMode, setConnectionMode] = useState<ConnectionMode>('webproxy');
   const [busy, setBusy] = useState(false), [notice, setNotice] = useState(''), [adding, setAdding] = useState(false);
   const [selectionFeedback, setSelectionFeedback] = useState<Record<string, SelectionFeedback>>({});
   const [query, setQuery] = useState(''), [teacher, setTeacher] = useState(''), [campus, setCampus] = useState(''), [available, setAvailable] = useState(false);
@@ -105,7 +106,7 @@ export default function CourseSelectPanel({ currentAccountId, request, onError, 
   }
   async function login(event: FormEvent) {
     event.preventDefault(); const value = password; setPassword('');
-    await action('/login', { username, password: value, remember: platform === 'desktop' || remember }, '密码已提交；如学校要求二次验证，请继续完成验证。'); setAdding(false);
+    await action('/login', { username, password: value, remember: platform === 'desktop' || remember, ...(platform === 'desktop' ? { connectionMode } : {}) }, '密码已提交；如学校要求二次验证，请继续完成验证。'); setAdding(false);
   }
   const catalog = useMemo(() => catalogPage(state.courses, query, page, pageSize, sort, state.sections, { teacher, campus, available, day, period }), [state.courses, state.sections, query, page, pageSize, sort, teacher, campus, available, day, period]);
   const sections = (code: string) => filterClassSections(state.sections[code] ?? [], { teacher, campus, available, day, period });
@@ -172,10 +173,11 @@ export default function CourseSelectPanel({ currentAccountId, request, onError, 
     <header className="cs-heading"><div><h2>教务与选课</h2><p>东华大学 · 本地课程查询与选课</p></div><button className="secondary" onClick={() => setAdding(v => !v)} disabled={busy}>{adding ? '收起账号' : '添加账号'}</button></header>
     {notice && <p role="status" className="cs-notice">{notice}</p>}
     {adding && <form className="cs-login" onSubmit={event => void login(event)}>
+      {platform === 'desktop' && <label>登录链路<select aria-label="登录链路" value={connectionMode} onChange={e => setConnectionMode(e.target.value as ConnectionMode)} disabled={busy}><option value="webproxy">WebProxy</option><option value="direct">直连（需能访问学校认证与教务）</option></select></label>}
       <label>统一认证账号（学号 / 手机号 / 身份证号）<input aria-label="统一认证账号" autoComplete="username" value={username} onChange={e => setUsername(e.target.value)} required disabled={busy}/></label>
       <label>统一认证密码<input autoComplete="current-password" type="password" value={password} onChange={e => setPassword(e.target.value)} required disabled={busy}/></label>
       {platform !== 'desktop' && <label className="cs-checkbox"><input type="checkbox" checked={remember} onChange={e => setRemember(e.target.checked)}/>在本机加密保存密码；二次验证需手动完成</label>}
-      <button className="primary" disabled={busy || !username.trim() || !password}>{busy ? '正在登录…' : '通过 WebProxy 登录'}</button>
+      <button className="primary" disabled={busy || !username.trim() || !password}>{busy ? '正在登录…' : platform === 'desktop' && connectionMode === 'direct' ? '直连登录' : '通过 WebProxy 登录'}</button>
       <p>查询无需登录；选课和实时刷新需要登录教务账号。</p>
     </form>}
     {!!state.accounts.length && <div className="cs-account"><label>当前选课人<select value={state.currentAccount} onChange={e => void action('/account', { id: e.target.value })} disabled={busy}>{state.accounts.map(a => <option key={a.id} value={a.id}>{a.username}{a.signedIn ? '' : ' · 登录失效'}</option>)}</select></label>

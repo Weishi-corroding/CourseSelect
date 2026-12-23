@@ -226,7 +226,7 @@ def parse_selected_courses_response(response):
         if text == "TIMEOUT":
             raise ValueError("查询超时，请稍后重试。")
         if is_session_expired(text):
-            raise ValueError("自动更新 Cookie 后仍被重定向，请检查账号密码后重试。")
+            raise ValueError("登录状态已失效，自动更新 Cookie 后仍被重定向，请检查账号密码后重试。")
         try:
             payload = json.loads(text)
         except json.JSONDecodeError as exc:

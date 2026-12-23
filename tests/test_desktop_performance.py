@@ -237,13 +237,13 @@ class DesktopTests(unittest.TestCase):
     def test_query_result_can_be_added_to_current_account(self):
         panel = self.window.query_panel
         panel.table_model.set_rows([
-            {'cttId': '303', 'kcmc': '测试课程', 'maxCnt': 10, 'enrollCnt': 0},
-            {'cttId': '304', 'kcmc': '测试课程二', 'maxCnt': 10, 'enrollCnt': 0},
+            {'kcbh': 'course-303', 'cttId': '303', 'kcmc': '测试课程', 'maxCnt': 10, 'enrollCnt': 0},
+            {'kcbh': 'course-304', 'cttId': '304', 'kcmc': '测试课程二', 'maxCnt': 10, 'enrollCnt': 0},
         ])
         selection = panel.table.selectionModel()
-        selection.select(panel.table_model.index(0, 0),
+        selection.select(panel.table_model.index(0, 0, panel.table_model.index(0, 0)),
                          QItemSelectionModel.Select | QItemSelectionModel.Rows)
-        selection.select(panel.table_model.index(1, 0),
+        selection.select(panel.table_model.index(0, 0, panel.table_model.index(1, 0)),
                          QItemSelectionModel.Select | QItemSelectionModel.Rows)
         with patch.object(ui, 'save_courses') as save:
             panel._add_selected_course()
@@ -273,13 +273,10 @@ class DesktopTests(unittest.TestCase):
     def test_captcha_load_and_parent_close_keep_ui_responsive(self):
         def get_image(*args, **kwargs):
             time.sleep(0.12)
-            response = MagicMock()
-            response.__enter__.return_value = response
-            response.content = b'invalid image for offline test'
-            return response
+            return b'invalid image for offline test'
 
         self.window.show()
-        with patch('requests.get', side_effect=get_image) as get:
+        with patch.object(ui, 'fetch_captcha_image', side_effect=get_image) as get:
             dialog = ui.CaptchaDialog(self.window, 'session=mock')
             dialog.show()
             start = time.perf_counter()
@@ -372,7 +369,7 @@ class ModelAndLogTests(unittest.TestCase):
     def test_remaining_capacity_uses_enrolled_count(self):
         model = CourseTableModel()
         model.set_rows([{'maxCnt': 10, 'enrollCnt': 9, 'applyCnt': 7}])
-        self.assertEqual(model.index(0, 8).data(), '3')
+        self.assertEqual(model.index(0, 8).data(), '1')
 
     def test_logs_are_bounded_plain_text_and_clear_pending_queue(self):
         view = BufferedLogView()

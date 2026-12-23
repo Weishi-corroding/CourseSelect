@@ -2,6 +2,7 @@ import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { DesktopView, DesktopTask } from "../shared/types";
 import { semesterName, semesters } from "../../typescript/src/semester";
 import WebProxyVerification from "../../typescript/src/WebProxyVerification";
+import VpnPanel from "./VpnPanel";
 import type { ConnectionMode } from "../../typescript/src/types";
 export interface WorkspaceProps {
   view: DesktopView;
@@ -479,6 +480,7 @@ export default function Workspace({
     return (
       <section className="workspace workspace--settings">
         <h2>账号与设置</h2>
+        <VpnPanel view={view} act={act} />
         <WebProxyVerification accounts={view.accounts} act={act} />
         <div className="work-card">
           <h3>管理选课人</h3>
@@ -494,7 +496,7 @@ export default function Workspace({
                   />
                   {a.name} · {a.username} ·{" "}
                   {a.signedIn ? "会话已建立" : "需登录"} ·{" "}
-                  {a.connectionMode === "vpn" ? "VPN 直连" : "WebProxy"} ·{" "}
+                  {a.connectionMode === "direct" ? "直连" : "WebProxy"} ·{" "}
                   {a.savedPassword ? "已保存密码" : "未保存密码"}
                 </label>
                 <button
@@ -535,7 +537,7 @@ export default function Workspace({
               </button>
               <select className="login-connection" aria-label="更新登录态使用的链路" value={connectionMode} onChange={e => setConnectionMode(e.target.value as ConnectionMode)}>
                 <option value="webproxy">WebProxy</option>
-                <option value="vpn" disabled={!view.vpnAvailable}>VPN 直连</option>
+                <option value="direct">直连</option>
               </select>
             </div>
           </div>

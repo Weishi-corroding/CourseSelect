@@ -98,33 +98,6 @@ async function page(name: string, value = view) {
 }
 const click = async (el: Element) =>
   act(async () => (el as HTMLElement).click());
-it('puts VPN direct selection beside batch login and reuses the selected academic accounts', async () => {
-  const snapshot = structuredClone(view); snapshot.vpnAvailable = true;
-  const { el, action } = await page('settings', snapshot);
-  const picker = el.querySelector<HTMLSelectElement>('[aria-label="更新登录态使用的链路"]')!;
-  const button = [...el.querySelectorAll('button')].find(b => b.textContent === '更新所选账号登录态')!;
-  expect(button.nextElementSibling).toBe(picker);
-  expect(picker.value).toBe('webproxy');
-  expect(picker.querySelector('option[value="direct"]')).toBeNull();
-  await click(el.querySelector('[aria-label="批量登录 虚构选课人"]')!);
-  await act(async () => { picker.value = 'vpn'; picker.dispatchEvent(new Event('change', { bubbles: true })); });
-  await click(button);
-  expect(action).toHaveBeenCalledWith('/desktop/login-many', { accountIds: ['a'], connectionMode: 'vpn' });
-  expect(el.textContent).not.toContain('VPN 密码');
-});
-it('disables VPN selection when the server has no VPN service configured', async () => {
-  const { el } = await page('settings');
-  expect(el.querySelector<HTMLOptionElement>('option[value="vpn"]')?.disabled).toBe(true);
-});
-it('shows VPN MFA without a fabricated resend action', async () => {
-  const snapshot = structuredClone(view);
-  snapshot.accounts[0].loginChallenge = { source: 'vpn', method: 'workwechat', canResend: false, sent: true, resendAt: 0, expiresAt: Date.now() + 60_000 };
-  const { el } = await page('settings', snapshot);
-  const prompt = el.querySelector('.cs-login-verification')!;
-  expect(prompt.textContent).toContain('VPN 登录验证');
-  expect(prompt.textContent).toContain('完成 VPN 登录');
-  expect(prompt.textContent).not.toContain('发送企业微信验证码');
-});
 it.each([
   ['watching', 99, 0], ['watching', 100, 100], ['watching', 199, 100],
   ['watching', 200, 200], ['pending', 127, 100], ['paused', 127, 127],
@@ -230,6 +203,20 @@ it('clears successful tasks without selecting them and follows the current accou
   const all = [...el.querySelectorAll('label')].find(label => label.textContent?.includes('显示所有选课人'))!.querySelector('input')!;
   await click(all); await click(button);
   expect(action).toHaveBeenLastCalledWith('/desktop/clear-successful', { allAccounts: true });
+});
+it('selects the connection beside the batch login button and submits it for the selected accounts', async () => {
+  const { el, action } = await page('settings');
+  const picker = el.querySelector<HTMLSelectElement>('[aria-label="更新登录态使用的链路"]')!;
+  const login = [...el.querySelectorAll('button')].find(button => button.textContent === '更新所选账号登录态')!;
+  expect(login.nextElementSibling).toBe(picker);
+  expect(picker.closest('form')).toBeNull();
+  expect(login.disabled).toBe(true);
+  expect(picker.value).toBe('webproxy');
+  await click(el.querySelector('[aria-label="批量登录 虚构选课人"]')!);
+  await act(async () => { picker.value = 'direct'; picker.dispatchEvent(new Event('change', { bubbles: true })); });
+  expect(action).not.toHaveBeenCalled();
+  await click(login);
+  expect(action).toHaveBeenCalledWith('/desktop/login-many', { accountIds: ['a'], connectionMode: 'direct' });
 });
 it("selects the official 2026 spring ID when starting a catalog fetch", async () => {
   vi.spyOn(window, "confirm").mockReturnValue(true);

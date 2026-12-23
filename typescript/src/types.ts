@@ -5,8 +5,8 @@ export interface SelectedCourse { courseCode: string; courseName: string; classN
 export interface ApplicationSnapshot { termId: number | null; checkedAt: number; courses: SelectedCourse[]; pendingWithdrawals?: string[] }
 export interface SavedTimetable { termId: number | null; checkedAt: number; anchorMonday: string | null; anchorWeek: number; courses: SelectedCourse[]; source?: 'selection' | 'student-table' }
 export interface SelectedSemesterView { accountId: string; termId: number; timetable: SavedTimetable; cached: boolean; readOnly: boolean; catalogMatch?: { matched: number; ambiguous: number; unmatched: number; warning?: string } }
-export interface LoginChallenge { method: 'workwechat'; source?: 'vpn'; canResend?: boolean; expiresAt: number; resendAt: number; sent: boolean }
-export type ConnectionMode = 'webproxy' | 'vpn';
+export interface LoginChallenge { method: 'workwechat'; expiresAt: number; resendAt: number; sent: boolean }
+export type ConnectionMode = 'direct' | 'webproxy';
 export interface AccountView { id: string; username: string; connectionMode?: ConnectionMode; signedIn: boolean; savedPassword: boolean; selected: SelectedCourse[]; applications?: ApplicationSnapshot; timetable?: SavedTimetable; loginChallenge?: LoginChallenge }
 export type TaskState = 'watching' | 'pending' | 'captcha' | 'done' | 'paused' | 'uncertain' | 'failed' | 'upgrade-ready';
 export interface SelectionTask { once?: boolean; id: string; accountId: string; section: Section; kind: 'select' | 'upgrade'; current?: SelectedCourse; dropConfirmed?: boolean; state: TaskState; interval: number; nextAt: number; message: string; attempts: number; updatedAt: number }

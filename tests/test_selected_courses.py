@@ -101,7 +101,7 @@ class SelectedCoursesServiceTests(unittest.TestCase):
 
     def test_parse_rejects_expired_login_page(self):
         with self.assertRaisesRegex(ValueError, "登录状态"):
-            course_service.parse_selected_courses_response("<!doctype html><html>login</html>")
+            course_service.parse_selected_courses_response('<!doctype html><html><form action="https://cas.dhu.edu.cn/login"></form></html>')
 
     def test_nested_authoritative_empty_roster_does_not_fall_through(self):
         courses, _ = course_service.parse_selected_courses_response({

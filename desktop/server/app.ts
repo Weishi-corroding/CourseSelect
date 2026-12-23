@@ -105,7 +105,7 @@ export async function createBackend(options: ServiceOptions) {
     });
   }
   let port = options.port ?? 4320,
-    timer: ReturnType<typeof setInterval> | undefined,
+    timer: ReturnType<typeof setTimeout> | undefined,
     ticking = false;
   const policyChecks = new Map<object,number>();
   const origin = (host: string) => `http://${host}`;
@@ -377,7 +377,19 @@ export async function createBackend(options: ServiceOptions) {
       if (!address || typeof address === "string")
         throw new Error("后端启动失败。");
       port = address.port;
-      timer = setInterval(() => {
+      // Keep a stable clock across slightly late Windows timer callbacks. Never
+      // replay missed ticks after the event loop has been blocked or suspended.
+      let due = Date.now() + 100;
+      const wake = () => {
+        const now = Date.now();
+        if (due > now + 100 || now - due >= 100) due = now;
+        if (now < due) {
+          timer = setTimeout(wake, due - now);
+          return;
+        }
+        const tickAt = due;
+        due += 100;
+        timer = setTimeout(wake, due - now);
         if (ticking) return;
         ticking = true;
         void Promise.all(pool.all().map(async entry => {
@@ -387,16 +399,17 @@ export async function createBackend(options: ServiceOptions) {
             policyChecks.set(entry,Date.now());
             if (!await entry.permitted()) return;
           }
-          await entry.runtime.tick();
+          await entry.runtime.tick(tickAt);
         })).catch(() => {})
           .finally(() => {
             ticking = false;
           });
-      }, 100);
+      };
+      timer = setTimeout(wake, 100);
       return `http://127.0.0.1:${port}`;
     },
     async close() {
-      if (timer) clearInterval(timer);
+      if (timer) clearTimeout(timer);
       await Promise.all(pool.all().map(entry => entry.runtime.dispatch('/stop-all')));
       await Promise.race([
         Promise.all(pool.all().map(entry => entry.runtime.drain())),

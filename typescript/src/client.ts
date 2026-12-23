@@ -1,12 +1,12 @@
 import forge from 'node-forge';
 import makeFetchCookie from 'fetch-cookie';
 import { CookieJar, type SerializedCookieJar } from 'tough-cookie';
-import { parseSections, parseSelected, parseApplications } from './parser';
+import { parseSections, parseSelected, parseApplications, selectionMessage } from './parser';
 import { parseTeachingPlan, type TeachingPlan } from './teaching-plan';
 import { parseStudentCourseTable } from './student-table';
 import { semesterCode, semesterName, semesters } from './semester';
 import type { Course, Section, SelectedCourse } from './types';
-import type { LoginChallenge } from './types';
+import type { LoginChallenge, ConnectionMode } from './types';
 import { CAS, JW, WEBPROXY, supportedUrl, webproxyUrl } from './webproxy';
 
 const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Safari/537.36';
@@ -22,13 +22,12 @@ export class AcademicClient {
   private academicStudentNo?: string;
   private authReferrer = WEBPROXY + '/';
   private mfa?: { username: string; appId: string; appUrl: string; expiresAt: number; resendAt: number; sent: boolean };
-  constructor(fetcher: typeof fetch, snapshot?: SerializedCookieJar, readonly connectionMode: 'webproxy' | 'direct' = 'webproxy') {
+  constructor(fetcher: typeof fetch, snapshot?: SerializedCookieJar, readonly connectionMode: ConnectionMode = 'webproxy') {
     this.authReferrer = connectionMode === 'direct' ? CAS + '/' : WEBPROXY + '/';
     this.jar = snapshot ? CookieJar.deserializeSync({ ...snapshot, cookies: snapshot.cookies.filter(c => connectionMode === 'webproxy'
       ? c.domain === 'webproxy.dhu.edu.cn' : ['cas.dhu.edu.cn', 'jwgl.dhu.edu.cn'].includes(String(c.domain ?? ''))) }) : new CookieJar();
     this.wire = makeFetchCookie(fetcher, this.jar);
   }
-  async close() { this.mfa = undefined; }
   snapshot() { const value = this.jar.serializeSync(); if (!value) throw new CourseSelectError('ACADEMIC_STORAGE', '无法保存教务会话。'); return value; }
   challenge(): LoginChallenge | undefined {
     if (!this.mfa) return;
@@ -218,7 +217,7 @@ export class AcademicClient {
     const fields = new URLSearchParams({ sEcho: '1', iColumns: '10', sColumns: '', iDisplayStart: '0', iDisplayLength: '-1', courseCode, iSortCol_0: '0', sSortDir_0: 'asc', iSortingCols: '1' });
     ['cttId', 'classNo', 'maxCnt', 'applyCnt', 'enrollCnt', 'priorMajors', 'techName', 'cttId', 'cttId', 'cttId'].forEach((name, i) => { fields.set(`mDataProp_${i}`, name); fields.set(`bSortable_${i}`, 'false'); });
     const data = await this.post('/dhu/selectcourse/initACC', fields);
-    if (data.success !== true || !Array.isArray(data.aaData)) throw new CourseSelectError('ACADEMIC_QUERY', '无法查询选课班级余量。');
+    if (data?.success !== true || !Array.isArray(data.aaData)) throw new CourseSelectError('ACADEMIC_QUERY', selectionMessage(data) || '无法查询选课班级余量。');
     return data.aaData as Array<{ cttId: string | number; maxCnt: number; enrollCnt: number }>;
   }
   access(courseCode: string) { return this.post('/dhu/selectcourse/accessJudge', new URLSearchParams({ courseCode })); }

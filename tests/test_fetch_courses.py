@@ -130,7 +130,7 @@ class FetchTransportTests(unittest.TestCase):
 
     def test_session_is_reused_and_cleanup_closes_it(self):
         fetch_courses.cleanup_fetch_session()
-        with patch.object(fetch_courses.requests, "Session") as session_factory:
+        with patch("courseselect.api.client.webproxy_http.WebProxySession") as session_factory:
             session = session_factory.return_value
             self.assertIs(fetch_courses._get_session(), session)
             self.assertIs(fetch_courses._get_session(), session)

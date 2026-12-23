@@ -101,7 +101,10 @@ class CaptchaClientTests(unittest.TestCase):
         response.content = b"image"
         response.__enter__.return_value = response
         response.__exit__.return_value = False
-        with patch.object(captcha.requests, "get", return_value=response) as request:
+        with patch.object(captcha, "WebProxySession") as factory:
+            session = factory.return_value.__enter__.return_value
+            request = session.get
+            request.return_value = response
             self.assertEqual(captcha.fetch_captcha_image({"JSESSIONID": "mock"}), b"image")
         self.assertIn("/dhu/captcha/code", request.call_args.args[0])
         response.raise_for_status.assert_called_once_with()

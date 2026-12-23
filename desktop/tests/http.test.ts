@@ -220,7 +220,7 @@ async function environment() {
   return { manager, state, run, task };
 }
 describe("real desktop caller against existing academic HTTP simulation", () => {
-  it("runs CAS, cookies, public query, accessJudge and pickup, then confirms the enrolled class", async () => {
+  it("runs CAS, cookies, public query and initACC-only pickup, then confirms the enrolled class", async () => {
     const e = await environment();
     await e.manager.dispatch("/desktop/start-many", {
       ids: [e.task.id],
@@ -230,7 +230,7 @@ describe("real desktop caller against existing academic HTTP simulation", () => 
     await e.run();
     expect((await e.state()).tasks[0].state).toBe("done");
     const log = await control();
-    expect(log.calls["/dhu/selectcourse/accessJudge"]).toBe(1);
+    expect(log.calls["/dhu/selectcourse/accessJudge"]).toBeUndefined();
     expect(log.calls["/dhu/selectcourse/initACC"]).toBe(1);
     expect(log.calls["/dhu/selectcourse/scSubmit"]).toBe(1);
   });

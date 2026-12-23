@@ -1,200 +1,110 @@
-import { generateKeyPairSync } from 'node:crypto';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { AcademicClient, CourseSelectError } from '../../typescript/src/client';
-import { CAS, JW } from '../../typescript/src/webproxy';
+import { createDesktopVpn, type DesktopVpn } from '../server/vpn';
 import { DesktopRuntime } from '../server/runtime';
 import type { DesktopView } from '../shared/types';
-import { createVpnProvider, VpnAcademicClient, VPN_HOST, type BrokerCall, type BrokerReply } from '../server/vpn';
+import { CAS, JW, WEBPROXY } from '../../typescript/src/webproxy';
 
-const publicKey = generateKeyPairSync('rsa', { modulusLength: 2048 }).publicKey.export({ type: 'spki', format: 'der' }).toString('base64');
-afterEach(() => { vi.restoreAllMocks(); vi.useRealTimers(); });
-function fixture(mfa = false) {
-  const connected = new Set<string>();
-  const calls: Record<string, any>[] = [];
-  const call = vi.fn<BrokerCall>(async value => {
-    const data = value as Record<string, any>;
-    calls.push(structuredClone(data));
-    expect(data.host).toBe(VPN_HOST);
-    if (data.action === 'close') { connected.delete(data.key); return { ok: true, state: 'idle' }; }
-    if (data.action === 'login') {
-      if (mfa) return { ok: true, state: 'challenge', expiresAt: Date.now() + 300_000 };
-      connected.add(data.key); return { ok: true, state: 'connected' };
-    }
-    if (data.action === 'verify') {
-      if (data.code !== '123456') return { ok: false, error: 'VERIFY' };
-      connected.add(data.key); return { ok: true, state: 'connected' };
-    }
-    if (!connected.has(data.key)) return { ok: false, error: 'DOWN' };
-    const url = new URL(data.request.url);
-    let status = 200; let headers: [string, string][] = []; let body: unknown = { success: true, enrollCourses: [], selectedCourses: [], sct: { selectSemester: { id: 89 } } };
-    if (url.pathname.endsWith('/authn/policy')) {
-      expect(url.searchParams.get('app')).toBe('gateway');
-      body = { data: { param: { publicKey, publicKeyId: 'fictional-key' } } };
-    } else if (url.pathname.endsWith('/authn/login')) {
-      const fields = JSON.parse(Buffer.from(data.request.body, 'base64').toString());
-      expect(fields.extendField.app).toBe('gateway');
-      body = { code: 0 }; headers = [['Set-Cookie', 'CASTGC=fixture-' + data.key.slice(0, 6) + '; Path=/; Secure']];
-    } else if (url.pathname === '/esc-sso/login') {
-      status = 302; headers = [['Location', JW + '/dhu/casLogin?ticket=fictional-ticket']]; body = '';
-    } else if (url.pathname === '/dhu/casLogin') {
-      status = 302; headers = [['Location', '/dhu/index'], ['Set-Cookie', 'JSESSIONID=fixture-' + data.key.slice(0, 6) + '; Path=/dhu; Secure']]; body = '';
-    } else if (url.pathname.endsWith('/initstudinfo')) body = { success: true, studBasis: { basisNo: '202500001' } };
-    return { ok: true, response: { status, headers, body: Buffer.from(typeof body === 'string' ? body : JSON.stringify(body)).toString('base64') } };
+const services: DesktopVpn[] = [];
+afterEach(async () => { for (const service of services.splice(0)) await service.close(); vi.useRealTimers(); });
+function fixture() {
+  let status = 'idle';
+  const calls: { path: string; body?: any }[] = [];
+  const control = vi.fn<typeof fetch>(async (input, init) => {
+    const path = new URL(String(input)).pathname;
+    const body = init?.body ? JSON.parse(String(init.body)) : undefined;
+    calls.push({ path, body });
+    if (path.endsWith('/connect')) status = 'waiting_input';
+    if (path.endsWith('/input')) status = body.value === '123456' ? 'connected' : 'failed';
+    if (path.endsWith('/off')) status = 'idle';
+    return Response.json({ status, connected: status === 'connected', gost: status === 'connected' ? 'RUNNING' : 'DOWN',
+      pending_prompt: status === 'waiting_input' ? 'Verification Code:' : undefined });
   });
-  let saved: any;
-  const fetch = vi.fn<typeof globalThis.fetch>(async () => { throw new Error('Public network forbidden'); });
-  const vpn = createVpnProvider('owner-a', call);
-  const host = { vpn, fetch, storage: { read: async () => structuredClone(saved), write: async (v: unknown) => { saved = structuredClone(v); } }, notify: vi.fn(async () => {}) };
-  return { calls, call, connected, vpn, host, saved: () => saved };
+  const direct = vi.fn<typeof fetch>(async () => new Response('direct'));
+  const wire = vi.fn<typeof fetch>(async input => new Response(new Request(input).headers.get('cookie') ?? 'tunnel'));
+  const destroy = vi.fn(async () => {}), factory = vi.fn(() => ({ fetch: wire, close: destroy }));
+  const vpn = createDesktopVpn({ control, direct, transport: factory, pollMs: 1, monitorMs: 50 });
+  services.push(vpn);
+  return { vpn, calls, control, direct, wire, destroy, factory, drop: () => { status = 'idle'; } };
 }
-
-describe('isolated VPN direct login', () => {
-  it('logs into vvpn with the supplied academic credentials before using native CAS and academic URLs', async () => {
-    const e = fixture(), runtime = new DesktopRuntime(e.host);
-    const state = await runtime.dispatch<DesktopView>('/login', { username: '13800000000', password: 'fictional-password', connectionMode: 'vpn' });
-    await runtime.dispatch('/selected');
-    expect(e.calls[0]).toMatchObject({ action: 'login', host: 'vvpn.dhu.edu.cn', username: '13800000000', password: 'fictional-password' });
-    expect(e.calls.filter(c => c.action === 'request').every(c => [CAS, JW].includes(new URL(c.request.url).origin))).toBe(true);
-    expect(e.host.fetch).not.toHaveBeenCalled();
-    expect(state.accounts[0]).toMatchObject({ connectionMode: 'vpn', signedIn: true, savedPassword: true });
-    expect(state.vpnAvailable).toBe(true);
-    expect(JSON.stringify(state)).not.toContain('fictional-password');
-    expect(JSON.stringify(state)).not.toContain('CASTGC');
-    expect(e.saved().accounts[0].password).toBe('fictional-password');
-  });
-  it('retains school cookies and native headers inside the matching account tunnel', async () => {
-    const e = fixture(), connection = e.vpn.account('a'), client = new VpnAcademicClient(connection);
-    await client.login('fictional', 'fixture-secret'); await client.selected();
-    const last = e.calls.at(-1)!;
-    const headers = new Headers(last.request.headers);
-    expect(headers.get('origin')).toBe(JW);
-    expect(headers.get('referer')).toBe(JW + '/dhu/selectcourse/toSSC');
-    expect(headers.get('cookie')).toContain('JSESSIONID=fixture-');
-    expect(client.snapshot().cookies.map(c => c.domain)).toEqual(['cas.dhu.edu.cn', 'jwgl.dhu.edu.cn']);
-    await client.close();
-  });
-  it('isolates sessions for different accounts and different owners, including identical account IDs', async () => {
+describe('shared desktop VPN', () => {
+  it('uses existing routes until connected, requests manual MFA without storing credentials in the VPN config', async () => {
     const e = fixture();
-    const a = e.vpn.account('same-id'), b = e.vpn.account('another-id');
-    const c = createVpnProvider('owner-b', e.call).account('same-id');
-    await Promise.all([a.login('a', 'secret-a'), b.login('b', 'secret-b'), c.login('c', 'secret-c')]);
-    const keys = e.calls.map(c => c.key);
-    expect(new Set(keys).size).toBe(3);
-    expect(keys.every(k => /^[a-f0-9]{64}$/.test(k))).toBe(true);
-    await a.close();
-    await b.fetch(JW + '/dhu/index'); await c.fetch(JW + '/dhu/index');
-    expect(e.connected.size).toBe(2);
+    await e.vpn.fetch(JW + '/dhu/index'); expect(e.direct).toHaveBeenCalledOnce();
+    await e.vpn.login('account-a', 'fixture-user', 'private-fixture-password');
+    expect(e.vpn.view()).toMatchObject({ status: 'verification', routing: false, accountId: 'account-a' });
+    expect(e.calls.find(c => c.path.endsWith('/connect'))?.body).toEqual({ host: 'vvpn.dhu.edu.cn', user: 'fixture-user', password: 'private-fixture-password' });
+    expect(JSON.stringify(e.vpn.view())).not.toContain('private-fixture-password');
+    expect(e.calls.every(c => c.path.startsWith('/api/vpn/'))).toBe(true);
+    await e.vpn.verify('123456');
+    expect(e.vpn.view()).toMatchObject({ status: 'connected', routing: true });
   });
-  it('waits for user-supplied VPN MFA and then logs into the academic system with the same credentials', async () => {
-    const e = fixture(true), runtime = new DesktopRuntime(e.host);
-    const waiting = await runtime.dispatch<DesktopView>('/login', { username: 'fictional', password: 'do-not-persist', remember: false, connectionMode: 'vpn' });
-    expect(waiting.accounts[0]).toMatchObject({ signedIn: false, savedPassword: false, loginChallenge: { source: 'vpn', sent: true, canResend: false } });
-    expect(e.calls.filter(c => c.action === 'request')).toHaveLength(0);
-    expect(e.saved().accounts[0].password).toBeUndefined();
-    await expect(runtime.dispatch('/login/verify', { code: '000000' })).rejects.toMatchObject({ code: 'ACADEMIC_VERIFICATION' });
-    expect((await runtime.dispatch<DesktopView>('/state')).accounts[0].loginChallenge?.source).toBe('vpn');
-    const complete = await runtime.dispatch<DesktopView>('/login/verify', { code: '123456' });
-    expect(complete.accounts[0]).toMatchObject({ signedIn: true, savedPassword: false });
-    expect(complete.accounts[0].loginChallenge).toBeUndefined();
-    expect(e.calls.some(c => c.action === 'request')).toBe(true);
+  it('shares one tunnel and one pool across accounts while keeping their cookies separate and allowing ten parallel requests', async () => {
+    const e = fixture(); await e.vpn.login('a', 'a', 'secret'); await e.vpn.verify('123456');
+    await e.vpn.login('b', 'b', 'another-secret');
+    const replies = await Promise.all(Array.from({ length: 10 }, (_, i) => e.vpn.fetch(new Request([CAS, JW, WEBPROXY][i % 3] + '/', { headers: { Cookie: `session=account-${i}` } })).then(r => r.text())));
+    expect(e.calls.filter(c => c.path.endsWith('/connect'))).toHaveLength(1);
+    expect(e.factory).toHaveBeenCalledOnce();
+    expect(replies).toEqual(Array.from({ length: 10 }, (_, i) => `session=account-${i}`));
+    expect(e.direct).not.toHaveBeenCalled();
   });
-  it('cancels pending VPN login and releases only that account', async () => {
-    const e = fixture(true), runtime = new DesktopRuntime(e.host);
-    const state = await runtime.dispatch<DesktopView>('/login', { username: 'fictional', password: 'fixture', connectionMode: 'vpn' });
-    await runtime.dispatch('/login/cancel', { accountId: state.currentAccount });
-    expect(e.calls.at(-1)).toMatchObject({ action: 'close', key: e.calls[0].key });
-    expect((await runtime.dispatch<DesktopView>('/state')).accounts[0].loginChallenge).toBeUndefined();
+  it('keeps verification pending for malformed codes and duplicate login clicks', async () => {
+    const e = fixture(); await e.vpn.login('a', 'fixture', 'secret');
+    await expect(e.vpn.verify('bad')).rejects.toMatchObject({ code: 'ACADEMIC_VERIFICATION' });
+    await expect(e.vpn.login('b', 'other', 'secret')).rejects.toMatchObject({ code: 'ACADEMIC_VPN' });
+    expect(e.vpn.view().status).toBe('verification');
+    expect(e.calls.filter(c => c.path.endsWith('/off'))).toHaveLength(0);
   });
-  it('expires transient MFA credentials and closes the tunnel after five minutes', async () => {
+  it('fails closed on a dropped tunnel and resumes normal routes only after explicit disconnect', async () => {
+    const e = fixture(); await e.vpn.login('a', 'fixture', 'secret'); await e.vpn.verify('123456');
+    e.drop(); await vi.waitFor(() => expect(e.vpn.view().status).toBe('failed'));
+    await expect(e.vpn.fetch(JW + '/dhu/index')).rejects.toMatchObject({ code: 'ACADEMIC_NETWORK' });
+    expect(e.direct).not.toHaveBeenCalled();
+    await e.vpn.disconnect(); await e.vpn.fetch(JW + '/dhu/index');
+    expect(e.direct).toHaveBeenCalledOnce();
+  });
+  it('does not replay a failed course POST through the public route', async () => {
+    const e = fixture(); await e.vpn.login('a', 'fixture', 'secret'); await e.vpn.verify('123456');
+    e.wire.mockRejectedValueOnce(new Error('socket reset with a private ticket'));
+    await expect(e.vpn.fetch(JW + '/dhu/selectcourse/scSubmit', { method: 'POST', body: 'fixture' })).rejects.toMatchObject({ code: 'ACADEMIC_NETWORK' });
+    expect(e.wire).toHaveBeenCalledOnce(); expect(e.direct).not.toHaveBeenCalled();
+    expect(e.vpn.view().error).not.toContain('private ticket');
+  });
+  it('keeps non-school notification traffic on the existing network', async () => {
+    const e = fixture(); await e.vpn.login('a', 'fixture', 'secret'); await e.vpn.verify('123456');
+    await e.vpn.fetch('https://notification.example/');
+    expect(e.direct).toHaveBeenCalledOnce(); expect(e.wire).not.toHaveBeenCalled();
+  });
+  it('expires the shared MFA session and cancels the native login', async () => {
     vi.useFakeTimers();
-    const e = fixture(true), client = new VpnAcademicClient(e.vpn.account('a'));
-    await expect(client.login('fixture', 'temporary-secret')).rejects.toMatchObject({ code: 'ACADEMIC_MFA_REQUIRED' });
+    const e = fixture(); await e.vpn.login('a', 'fixture', 'secret');
     await vi.advanceTimersByTimeAsync(300_001);
-    expect(e.calls.at(-1)?.action).toBe('close');
-    expect(client.challenge()).toBeUndefined();
-    await expect(client.verifyLoginCode('123456')).rejects.toMatchObject({ code: 'ACADEMIC_VERIFICATION' });
-    expect(e.calls.every(c => c.action !== 'request')).toBe(true);
+    expect(e.vpn.view()).toMatchObject({ status: 'failed', routing: false });
+    expect(e.calls.at(-1)?.path).toBe('/api/vpn/off');
   });
-  it('closes a VPN session when academic authentication fails after the tunnel is established', async () => {
-    const e = fixture(), runtime = new DesktopRuntime(e.host);
-    vi.spyOn(AcademicClient.prototype, 'login').mockRejectedValue(new CourseSelectError('ACADEMIC_LOGIN', '认证未通过。'));
-    await expect(runtime.dispatch('/login', { username: 'fixture', password: 'secret', connectionMode: 'vpn' })).rejects.toMatchObject({ code: 'ACADEMIC_LOGIN' });
-    expect(e.calls.map(c => c.action)).toEqual(['login', 'close']);
-    expect(e.connected.size).toBe(0);
+  it('uses a separate global entry without changing account modes or running monitoring tasks', async () => {
+    const e = fixture(); let saved: any;
+    const host = { vpn: e.vpn, fetch: e.vpn.fetch, notify: async () => {},
+      storage: { read: async () => saved, write: async (v: unknown) => { saved = structuredClone(v); } } };
+    let runtime = new DesktopRuntime(host);
+    let view = await runtime.dispatch<DesktopView>('/desktop/account-save', { name: 'VPN login person', username: 'fixture-a', password: 'saved-secret', connectionMode: 'direct' });
+    await runtime.dispatch('/desktop/account-save', { name: 'Another person', username: 'fixture-b', connectionMode: 'webproxy' });
+    const id = view.people[0].id;
+    const section = { cttId: 'fixture', courseCode: 'course', classNo: '1', courseName: 'Fixture', teacher: '',
+      capacity: 10, enrolled: 10, applied: 0, scope: '', campus: '', schedule: [] };
+    saved.tasks = [{ id: 'watching-task', accountId: id, state: 'watching', mode: 'pickup', kind: 'select',
+      interval: 0.5, updatedAt: 0, nextAt: 0, attempts: 0, failures: 0, message: '', candidates: [section], section, prerequisites: [] }];
+    runtime = new DesktopRuntime(host);
+    view = await runtime.dispatch('/desktop/vpn/login', { accountId: id });
+    expect(view.vpn?.status).toBe('verification');
+    view = await runtime.dispatch('/desktop/vpn/verify', { code: '123456' });
+    expect(view.people.map(a => a.connectionMode)).toEqual(['direct', 'webproxy']);
+    expect(view.vpn?.status).toBe('connected');
+    expect(JSON.stringify(view)).not.toContain('saved-secret');
+    expect(saved.accounts[0].password).toBe('saved-secret');
+    expect(view.tasks[0]).toMatchObject({ id: 'watching-task', state: 'watching', attempts: 0 });
   });
-  it('clears pending credentials and timers when the runtime shuts down', async () => {
-    vi.useFakeTimers();
-    const e = fixture(true), runtime = new DesktopRuntime(e.host);
-    await runtime.dispatch('/login', { username: 'fixture', password: 'secret', connectionMode: 'vpn' });
-    expect(vi.getTimerCount()).toBe(1);
-    await runtime.close();
-    expect(vi.getTimerCount()).toBe(0);
-    expect(e.calls.filter(c => c.action === 'close')).toHaveLength(1);
-    await vi.advanceTimersByTimeAsync(300_001);
-    expect(e.calls.filter(c => c.action === 'close')).toHaveLength(1);
-  });
-  it('disposes an expired pending login before starting a replacement attempt', async () => {
-    vi.useFakeTimers();
-    const e = fixture(true), runtime = new DesktopRuntime(e.host);
-    const state = await runtime.dispatch<DesktopView>('/login', { username: 'fixture', password: 'secret', connectionMode: 'vpn' });
-    vi.setSystemTime(Date.now() + 300_001);
-    await runtime.dispatch('/desktop/login-many', { accountIds: [state.currentAccount], connectionMode: 'vpn' });
-    expect(e.calls.map(c => c.action)).toEqual(['login', 'close', 'login']);
-    expect(vi.getTimerCount()).toBe(1);
-    await runtime.close();
-  });
-  it('releases native cookies and the tunnel when switching an account back to WebProxy', async () => {
-    const e = fixture(), runtime = new DesktopRuntime(e.host);
-    const state = await runtime.dispatch<DesktopView>('/login', { username: 'fixture', password: 'secret', connectionMode: 'vpn' });
-    const updated = await runtime.dispatch<DesktopView>('/desktop/account-save', { id: state.currentAccount, username: 'fixture', connectionMode: 'webproxy' });
-    expect(updated.people[0]).toMatchObject({ connectionMode: 'webproxy', signedIn: false });
-    expect(e.saved().accounts[0].cookies.cookies).toEqual([]);
-    expect(e.calls.at(-1)?.action).toBe('close');
-  });
-  it('requires a fresh account VPN login after restoring saved academic cookies', async () => {
-    const e = fixture();
-    await new DesktopRuntime(e.host).dispatch('/login', { username: 'fixture', password: 'secret', connectionMode: 'vpn' });
-    e.calls.length = 0;
-    const runtime = new DesktopRuntime(e.host);
-    expect((await runtime.dispatch<DesktopView>('/state')).accounts[0].signedIn).toBe(false);
-    await runtime.dispatch('/selected');
-    expect(e.calls.map(c => c.action)).toContain('login');
-    expect(e.host.fetch).not.toHaveBeenCalled();
-  });
-  it('fails closed on a disconnected tunnel and never falls back to public fetch', async () => {
-    const e = fixture(), client = new VpnAcademicClient(e.vpn.account('a'));
-    await client.login('fixture', 'secret'); e.connected.clear();
-    await expect(client.select('123')).rejects.toMatchObject({ code: 'ACADEMIC_SESSION' });
-    expect(e.host.fetch).not.toHaveBeenCalled();
-  });
-  it.each(['https://evil.test/', 'https://jwgl.dhu.edu.cn.evil.test/', 'http://jwgl.dhu.edu.cn/', 'https://user:secret@jwgl.dhu.edu.cn/'])('rejects VPN fetch target %s before contacting the broker', async url => {
-    const e = fixture();
-    await expect(e.vpn.account('a').fetch(url)).rejects.toBeInstanceOf(Error);
-    expect(e.calls).toHaveLength(0);
-  });
-  it('checks central account permission before sending VPN credentials or requests', async () => {
-    const call = vi.fn<BrokerCall>();
-    const provider = createVpnProvider('owner', call, async () => false);
-    await expect(provider.account('a').login('fixture', 'secret')).rejects.toMatchObject({ code: 'ACADEMIC_SESSION' });
-    expect(call).not.toHaveBeenCalled();
-  });
-  it('redacts unexpected helper errors instead of exposing credentials', async () => {
-    const provider = createVpnProvider('owner', async () => ({ ok: false, error: 'secret-password' }));
-    await expect(provider.account('a').login('fixture', 'secret-password')).rejects.toThrow('VPN 服务暂时不可用');
-  });
-  it('supports parallel requests and passes cancellation to the IPC transport', async () => {
-    const e = fixture(), conn = e.vpn.account('a'); await conn.login('fixture', 'secret');
-    const controller = new AbortController();
-    await Promise.all(Array.from({ length: 10 }, () => conn.fetch(JW + '/dhu/index', { signal: controller.signal })));
-    expect(e.calls.filter(c => c.action === 'request')).toHaveLength(10);
-    expect(e.call.mock.calls.at(-1)?.[1]).toBeInstanceOf(AbortSignal);
-  });
-  it('keeps WebProxy as the default and rejects unisolated direct mode', async () => {
-    const e = fixture(), runtime = new DesktopRuntime({ ...e.host, vpn: undefined });
-    await expect(runtime.dispatch('/login', { username: 'fixture', password: 'secret', connectionMode: 'direct' })).rejects.toMatchObject({ code: 'ACADEMIC_INPUT' });
-    await expect(runtime.dispatch('/login', { username: 'fixture', password: 'secret', connectionMode: 'vpn' })).rejects.toThrow('尚未启用 VPN');
-    const state = await runtime.dispatch<DesktopView>('/desktop/account-save', { username: 'fixture', password: 'secret' });
-    expect(state.people[0].connectionMode).toBe('webproxy'); expect(state.vpnAvailable).toBe(false);
-    expect(e.calls).toHaveLength(0);
+  it('rejects non-local control endpoints', () => {
+    expect(() => createDesktopVpn({ apiUrl: 'http://remote.example/' })).toThrow();
+    expect(() => createDesktopVpn({ apiUrl: 'http://127.0.0.1:31081/other' })).toThrow();
   });
 });

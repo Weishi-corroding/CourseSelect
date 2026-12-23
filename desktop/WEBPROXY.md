@@ -1,6 +1,6 @@
 # WebProxy 登录与教务请求
 
-`codex/webproxy-login` 分支仅使用 `https://webproxy.dhu.edu.cn` 访问学校认证和教务系统，没有直连 CAS/JW 的选项或降级路径。PushPlus 通知保持其独立服务地址。
+桌面工作台默认使用 `https://webproxy.dhu.edu.cn`，也保留显式选择直连 CAS/JW 的选项。`/api/login`、`/api/desktop/account-save` 和 `/api/desktop/login-many` 接受 `connectionMode: "webproxy" | "direct"`；省略时沿用已有账号设置，新账号默认 WebProxy。账号页通过“更新所选账号登录态”按钮右侧的无边框下拉菜单指定本次批量登录的链路，仅更新所勾选账号。选择保存在账号中，后台请求与自动重登沿用该选择，修改后清除旧会话与待完成验证并要求重新登录，不自动回退。以下记录描述 WebProxy 链路；Python 历史客户端仍使用 WebProxy。PushPlus 通知保持其独立服务地址。
 
 ## 生产服务器出口
 
