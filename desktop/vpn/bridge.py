@@ -113,7 +113,7 @@ class NativeLogin:
         termios.tcsetattr(slave, termios.TCSANOW, attrs)
         self.password = bytearray(credential(password, 512).encode('utf-8'))
         self.child = subprocess.Popen([executable, '--host', VPN_HOST, '--user', credential(username, 128),
-            '--bandwidth', '3000,3000', '--loglevel', 'error'], stdin=slave, stdout=slave,
+            '--bandwidth', '3000,3000', '-v', '/etc/ssl/certs/ca-certificates.crt', '--loglevel', 'error'], stdin=slave, stdout=slave,
             stderr=slave, close_fds=True, start_new_session=True,
             env={**os.environ, 'LD_LIBRARY_PATH': '/opt/iSecSP', 'HOME': '/var/lib/isecsp'})
         os.close(slave)
