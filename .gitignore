@@ -3,9 +3,18 @@ accounts.json
 cookies.json
 courses.json
 delete_courses.json
+selected_courses.json
 courses_full.json
 courses_test.json
 settings.json
+/data/accounts.json
+/data/cookies.json
+/data/courses.json
+/data/delete_courses.json
+/data/selected_courses.json
+/data/courses_full.json
+/data/courses_test.json
+/data/settings.json
 
 # Virtual environment
 .venv/
@@ -18,6 +27,7 @@ __pycache__/
 dist/
 build/
 *.spec
+!packaging/CourseSelect.spec
 
 # Browser drivers
 msedgedriver.exe
@@ -43,12 +53,13 @@ CourseSelect.ifp
 CLAUDE.md
 dhu/
 tools/
-tests/
-test.py
-test_*.py
-test_pickup_debug.py
-test_captcha.py
-test_captcha_record.py
+scripts/debug/
+tests/live_*.py
+/test.py
+/test_*.py
+/test_pickup_debug.py
+/test_captcha.py
+/test_captcha_record.py
 msedgedriver.exe.old
 
 # OS

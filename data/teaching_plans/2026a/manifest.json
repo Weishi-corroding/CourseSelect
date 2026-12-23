@@ -1,0 +1,697 @@
+[
+  {
+    "majorCode": "110110",
+    "file": "plans\\110110.json",
+    "status": "downloaded"
+  },
+  {
+    "majorCode": "110112",
+    "file": "plans\\110112.json",
+    "status": "downloaded"
+  },
+  {
+    "majorCode": "110113",
+    "file": "plans\\110113.json",
+    "status": "downloaded"
+  },
+  {
+    "majorCode": "110114",
+    "file": "plans\\110114.json",
+    "status": "downloaded"
+  },
+  {
+    "majorCode": "110140",
+    "file": "plans\\110140.json",
+    "status": "downloaded"
+  },
+  {
+    "majorCode": "110141",
+    "file": "plans\\110141.json",
+    "status": "downloaded"
+  },
+  {
+    "majorCode": "110170",
+    "file": "plans\\110170.json",
+    "status": "downloaded"
+  },
+  {
+    "majorCode": "110180",
+    "file": "plans\\110180.json",
+    "status": "downloaded"
+  },
+  {
+    "majorCode": "110190",
+    "file": "plans\\110190.json",
+    "status": "downloaded"
+  },
+  {
+    "majorCode": "110191",
+    "file": "plans\\110191.json",
+    "status": "downloaded"
+  },
+  {
+    "majorCode": "110192",
+    "file": "plans\\110192.json",
+    "status": "downloaded"
+  },
+  {
+    "majorCode": "110193",
+    "file": "plans\\110193.json",
+    "status": "downloaded"
+  },
+  {
+    "majorCode": "110194",
+    "file": "plans\\110194.json",
+    "status": "downloaded"
+  },
+  {
+    "majorCode": "110202",
+    "file": "plans\\110202.json",
+    "status": "downloaded"
+  },
+  {
+    "majorCode": "110211",
+    "file": "plans\\110211.json",
+    "status": "downloaded"
+  },
+  {
+    "majorCode": "110220",
+    "file": "plans\\110220.json",
+    "status": "downloaded"
+  },
+  {
+    "majorCode": "110230",
+    "file": "plans\\110230.json",
+    "status": "downloaded"
+  },
+  {
+    "majorCode": "110240",
+    "file": "plans\\110240.json",
+    "status": "downloaded"
+  },
+  {
+    "majorCode": "110241",
+    "file": "plans\\110241.json",
+    "status": "downloaded"
+  },
+  {
+    "majorCode": "110242",
+    "file": "plans\\110242.json",
+    "status": "downloaded"
+  },
+  {
+    "majorCode": "110250",
+    "file": "plans\\110250.json",
+    "status": "downloaded"
+  },
+  {
+    "majorCode": "110400",
+    "file": "plans\\110400.json",
+    "status": "downloaded"
+  },
+  {
+    "majorCode": "110401",
+    "file": "plans\\110401.json",
+    "status": "downloaded"
+  },
+  {
+    "majorCode": "110410",
+    "file": "plans\\110410.json",
+    "status": "downloaded"
+  },
+  {
+    "majorCode": "110411",
+    "file": "plans\\110411.json",
+    "status": "downloaded"
+  },
+  {
+    "majorCode": "110412",
+    "file": "plans\\110412.json",
+    "status": "downloaded"
+  },
+  {
+    "majorCode": "110414",
+    "file": "plans\\110414.json",
+    "status": "downloaded"
+  },
+  {
+    "majorCode": "110419",
+    "file": "plans\\110419.json",
+    "status": "downloaded"
+  },
+  {
+    "majorCode": "110420",
+    "file": "plans\\110420.json",
+    "status": "downloaded"
+  },
+  {
+    "majorCode": "110421",
+    "file": "plans\\110421.json",
+    "status": "downloaded"
+  },
+  {
+    "majorCode": "110429",
+    "file": "plans\\110429.json",
+    "status": "downloaded"
+  },
+  {
+    "majorCode": "110430",
+    "file": "plans\\110430.json",
+    "status": "downloaded"
+  },
+  {
+    "majorCode": "110433",
+    "file": "plans\\110433.json",
+    "status": "downloaded"
+  },
+  {
+    "majorCode": "110434",
+    "file": "plans\\110434.json",
+    "status": "downloaded"
+  },
+  {
+    "majorCode": "110440",
+    "file": "plans\\110440.json",
+    "status": "downloaded"
+  },
+  {
+    "majorCode": "110441",
+    "file": "plans\\110441.json",
+    "status": "downloaded"
+  },
+  {
+    "majorCode": "110450",
+    "file": "plans\\110450.json",
+    "status": "downloaded"
+  },
+  {
+    "majorCode": "110460",
+    "file": "plans\\110460.json",
+    "status": "downloaded"
+  },
+  {
+    "majorCode": "110461",
+    "file": "plans\\110461.json",
+    "status": "downloaded"
+  },
+  {
+    "majorCode": "110462",
+    "file": "plans\\110462.json",
+    "status": "downloaded"
+  },
+  {
+    "majorCode": "110463",
+    "file": "plans\\110463.json",
+    "status": "downloaded"
+  },
+  {
+    "majorCode": "110464",
+    "file": "plans\\110464.json",
+    "status": "downloaded"
+  },
+  {
+    "majorCode": "110465",
+    "file": "plans\\110465.json",
+    "status": "downloaded"
+  },
+  {
+    "majorCode": "110466",
+    "file": "plans\\110466.json",
+    "status": "downloaded"
+  },
+  {
+    "majorCode": "110470",
+    "file": "plans\\110470.json",
+    "status": "downloaded"
+  },
+  {
+    "majorCode": "110510",
+    "file": "plans\\110510.json",
+    "status": "downloaded"
+  },
+  {
+    "majorCode": "110511",
+    "file": "plans\\110511.json",
+    "status": "downloaded"
+  },
+  {
+    "majorCode": "110520",
+    "file": "plans\\110520.json",
+    "status": "downloaded"
+  },
+  {
+    "majorCode": "110521",
+    "file": "plans\\110521.json",
+    "status": "downloaded"
+  },
+  {
+    "majorCode": "110601",
+    "file": "plans\\110601.json",
+    "status": "downloaded"
+  },
+  {
+    "majorCode": "110603",
+    "file": "plans\\110603.json",
+    "status": "downloaded"
+  },
+  {
+    "majorCode": "110604",
+    "file": "plans\\110604.json",
+    "status": "downloaded"
+  },
+  {
+    "majorCode": "110605",
+    "file": "plans\\110605.json",
+    "status": "downloaded"
+  },
+  {
+    "majorCode": "110606",
+    "file": "plans\\110606.json",
+    "status": "downloaded"
+  },
+  {
+    "majorCode": "110607",
+    "file": "plans\\110607.json",
+    "status": "downloaded"
+  },
+  {
+    "majorCode": "110610",
+    "file": "plans\\110610.json",
+    "status": "downloaded"
+  },
+  {
+    "majorCode": "110613",
+    "file": "plans\\110613.json",
+    "status": "downloaded"
+  },
+  {
+    "majorCode": "110614",
+    "file": "plans\\110614.json",
+    "status": "downloaded"
+  },
+  {
+    "majorCode": "110616",
+    "file": "plans\\110616.json",
+    "status": "downloaded"
+  },
+  {
+    "majorCode": "110617",
+    "file": "plans\\110617.json",
+    "status": "downloaded"
+  },
+  {
+    "majorCode": "110692",
+    "file": "plans\\110692.json",
+    "status": "downloaded"
+  },
+  {
+    "majorCode": "110700",
+    "file": "plans\\110700.json",
+    "status": "downloaded"
+  },
+  {
+    "majorCode": "110701",
+    "file": "plans\\110701.json",
+    "status": "downloaded"
+  },
+  {
+    "majorCode": "110710",
+    "file": "plans\\110710.json",
+    "status": "downloaded"
+  },
+  {
+    "majorCode": "110721",
+    "file": "plans\\110721.json",
+    "status": "downloaded"
+  },
+  {
+    "majorCode": "110730",
+    "file": "plans\\110730.json",
+    "status": "downloaded"
+  },
+  {
+    "majorCode": "110731",
+    "file": "plans\\110731.json",
+    "status": "downloaded"
+  },
+  {
+    "majorCode": "110740",
+    "file": "plans\\110740.json",
+    "status": "downloaded"
+  },
+  {
+    "majorCode": "110750",
+    "file": "plans\\110750.json",
+    "status": "downloaded"
+  },
+  {
+    "majorCode": "110751",
+    "file": "plans\\110751.json",
+    "status": "downloaded"
+  },
+  {
+    "majorCode": "110752",
+    "file": "plans\\110752.json",
+    "status": "downloaded"
+  },
+  {
+    "majorCode": "110760",
+    "file": "plans\\110760.json",
+    "status": "downloaded"
+  },
+  {
+    "majorCode": "110770",
+    "file": "plans\\110770.json",
+    "status": "downloaded"
+  },
+  {
+    "majorCode": "110780",
+    "file": "plans\\110780.json",
+    "status": "downloaded"
+  },
+  {
+    "majorCode": "110790",
+    "file": "plans\\110790.json",
+    "status": "downloaded"
+  },
+  {
+    "majorCode": "110791",
+    "file": "plans\\110791.json",
+    "status": "downloaded"
+  },
+  {
+    "majorCode": "110820",
+    "file": "plans\\110820.json",
+    "status": "downloaded"
+  },
+  {
+    "majorCode": "110850",
+    "file": "plans\\110850.json",
+    "status": "downloaded"
+  },
+  {
+    "majorCode": "110851",
+    "file": "plans\\110851.json",
+    "status": "downloaded"
+  },
+  {
+    "majorCode": "110852",
+    "file": "plans\\110852.json",
+    "status": "downloaded"
+  },
+  {
+    "majorCode": "110860",
+    "file": "plans\\110860.json",
+    "status": "downloaded"
+  },
+  {
+    "majorCode": "110901",
+    "file": "plans\\110901.json",
+    "status": "downloaded"
+  },
+  {
+    "majorCode": "110902",
+    "file": "plans\\110902.json",
+    "status": "downloaded"
+  },
+  {
+    "majorCode": "110921",
+    "file": "plans\\110921.json",
+    "status": "downloaded"
+  },
+  {
+    "majorCode": "110922",
+    "file": "plans\\110922.json",
+    "status": "downloaded"
+  },
+  {
+    "majorCode": "110930",
+    "file": "plans\\110930.json",
+    "status": "downloaded"
+  },
+  {
+    "majorCode": "110940",
+    "file": "plans\\110940.json",
+    "status": "downloaded"
+  },
+  {
+    "majorCode": "110971",
+    "file": "plans\\110971.json",
+    "status": "downloaded"
+  },
+  {
+    "majorCode": "110972",
+    "file": "plans\\110972.json",
+    "status": "downloaded"
+  },
+  {
+    "majorCode": "110990",
+    "file": "plans\\110990.json",
+    "status": "downloaded"
+  },
+  {
+    "majorCode": "110995",
+    "file": "plans\\110995.json",
+    "status": "downloaded"
+  },
+  {
+    "majorCode": "111011",
+    "file": "plans\\111011.json",
+    "status": "downloaded"
+  },
+  {
+    "majorCode": "111020",
+    "file": "plans\\111020.json",
+    "status": "downloaded"
+  },
+  {
+    "majorCode": "111030",
+    "file": "plans\\111030.json",
+    "status": "downloaded"
+  },
+  {
+    "majorCode": "111031",
+    "file": "plans\\111031.json",
+    "status": "downloaded"
+  },
+  {
+    "majorCode": "111060",
+    "file": "plans\\111060.json",
+    "status": "downloaded"
+  },
+  {
+    "majorCode": "111100",
+    "file": "plans\\111100.json",
+    "status": "downloaded"
+  },
+  {
+    "majorCode": "111101",
+    "file": "plans\\111101.json",
+    "status": "downloaded"
+  },
+  {
+    "majorCode": "111110",
+    "file": "plans\\111110.json",
+    "status": "downloaded"
+  },
+  {
+    "majorCode": "111111",
+    "file": "plans\\111111.json",
+    "status": "downloaded"
+  },
+  {
+    "majorCode": "111120",
+    "file": "plans\\111120.json",
+    "status": "downloaded"
+  },
+  {
+    "majorCode": "111141",
+    "file": "plans\\111141.json",
+    "status": "downloaded"
+  },
+  {
+    "majorCode": "111150",
+    "file": "plans\\111150.json",
+    "status": "downloaded"
+  },
+  {
+    "majorCode": "111210",
+    "file": "plans\\111210.json",
+    "status": "downloaded"
+  },
+  {
+    "majorCode": "111220",
+    "file": "plans\\111220.json",
+    "status": "downloaded"
+  },
+  {
+    "majorCode": "111221",
+    "file": "plans\\111221.json",
+    "status": "downloaded"
+  },
+  {
+    "majorCode": "111241",
+    "file": "plans\\111241.json",
+    "status": "downloaded"
+  },
+  {
+    "majorCode": "111310",
+    "file": "plans\\111310.json",
+    "status": "downloaded"
+  },
+  {
+    "majorCode": "111311",
+    "file": "plans\\111311.json",
+    "status": "downloaded"
+  },
+  {
+    "majorCode": "111320",
+    "file": "plans\\111320.json",
+    "status": "downloaded"
+  },
+  {
+    "majorCode": "111330",
+    "file": "plans\\111330.json",
+    "status": "downloaded"
+  },
+  {
+    "majorCode": "111350",
+    "file": "plans\\111350.json",
+    "status": "downloaded"
+  },
+  {
+    "majorCode": "111360",
+    "file": "plans\\111360.json",
+    "status": "downloaded"
+  },
+  {
+    "majorCode": "111370",
+    "file": "plans\\111370.json",
+    "status": "downloaded"
+  },
+  {
+    "majorCode": "111380",
+    "file": "plans\\111380.json",
+    "status": "downloaded"
+  },
+  {
+    "majorCode": "111401",
+    "file": "plans\\111401.json",
+    "status": "downloaded"
+  },
+  {
+    "majorCode": "111402",
+    "file": "plans\\111402.json",
+    "status": "downloaded"
+  },
+  {
+    "majorCode": "111403",
+    "file": "plans\\111403.json",
+    "status": "downloaded"
+  },
+  {
+    "majorCode": "111404",
+    "file": "plans\\111404.json",
+    "status": "downloaded"
+  },
+  {
+    "majorCode": "111410",
+    "file": "plans\\111410.json",
+    "status": "downloaded"
+  },
+  {
+    "majorCode": "111411",
+    "file": "plans\\111411.json",
+    "status": "downloaded"
+  },
+  {
+    "majorCode": "111421",
+    "file": "plans\\111421.json",
+    "status": "downloaded"
+  },
+  {
+    "majorCode": "111440",
+    "file": "plans\\111440.json",
+    "status": "downloaded"
+  },
+  {
+    "majorCode": "111450",
+    "file": "plans\\111450.json",
+    "status": "downloaded"
+  },
+  {
+    "majorCode": "111460",
+    "file": "plans\\111460.json",
+    "status": "downloaded"
+  },
+  {
+    "majorCode": "111470",
+    "file": "plans\\111470.json",
+    "status": "downloaded"
+  },
+  {
+    "majorCode": "111471",
+    "file": "plans\\111471.json",
+    "status": "downloaded"
+  },
+  {
+    "majorCode": "111700",
+    "file": "plans\\111700.json",
+    "status": "downloaded"
+  },
+  {
+    "majorCode": "111720",
+    "file": "plans\\111720.json",
+    "status": "downloaded"
+  },
+  {
+    "majorCode": "111730",
+    "file": "plans\\111730.json",
+    "status": "downloaded"
+  },
+  {
+    "majorCode": "111750",
+    "file": "plans\\111750.json",
+    "status": "downloaded"
+  },
+  {
+    "majorCode": "111760",
+    "file": "plans\\111760.json",
+    "status": "downloaded"
+  },
+  {
+    "majorCode": "111761",
+    "file": "plans\\111761.json",
+    "status": "downloaded"
+  },
+  {
+    "majorCode": "111762",
+    "file": "plans\\111762.json",
+    "status": "downloaded"
+  },
+  {
+    "majorCode": "111790",
+    "file": "plans\\111790.json",
+    "status": "downloaded"
+  },
+  {
+    "majorCode": "111810",
+    "file": "plans\\111810.json",
+    "status": "downloaded"
+  },
+  {
+    "majorCode": "112010",
+    "file": "plans\\112010.json",
+    "status": "downloaded"
+  },
+  {
+    "majorCode": "113110",
+    "file": "plans\\113110.json",
+    "status": "downloaded"
+  },
+  {
+    "majorCode": "113111",
+    "file": "plans\\113111.json",
+    "status": "downloaded"
+  }
+]

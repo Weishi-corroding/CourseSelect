@@ -1,7 +1,1 @@
-PyQt5
-requests
-cryptography
-beautifulsoup4
-pyinstaller
-# 可根据需要添加其他依赖
-Pillow
+-e .[build]

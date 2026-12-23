@@ -1,0 +1,5 @@
+[console_scripts]
+courseselect-fetch-courses = courseselect.course_fetcher:main
+
+[gui_scripts]
+courseselect = courseselect.main:main
