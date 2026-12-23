@@ -1,0 +1,3 @@
+$kind: collection
+name: WebProxy anonymous connectivity
+description: Read-only login-entry and policy checks. No account, password, verification code, session import, or code sending. Run from the deployment's configured egress.

@@ -1,0 +1,37 @@
+purpose:
+  stands_in_for: DHU WebProxy authentication and academic requests through the proxy only.
+  unblocks: Repeatable verification of password authentication, Enterprise WeChat MFA, session renewal and read-only queries without contacting real accounts.
+assumptions:
+  - id: proxy-routing
+    status: supported
+    claim: CAS and JW hostnames map to the captured WebProxy routes using AES-128-CFB and public routing metadata.
+    reason: The derived CAS route matches login.har and both Python and TypeScript read-only requests succeeded over the derived JW route.
+    verification: On 2026-12-05 the real target returned success=true for student information and selected courses; TypeScript read selected courses and the current student timetable using only the proxy origin.
+    source: desktop/WEBPROXY.md; typescript/src/webproxy.ts; desktop/scripts/webproxy-smoke.ts; local ignored artifacts/webproxy/typescript-result.json
+    updated_at: '2026-12-05'
+  - id: enterprise-wechat-mfa
+    status: supported
+    claim: The tested account requires webWorkWechatMsgAuth after a successful webLocalAuth login for app webproxy443.
+    reason: Both supplied capture and fresh authentication returned the enhanced policy, and a user-provided fresh code completed login.
+    verification: On 2026-12-05 message/code returned code=0 and app/enhance/login accepted msgCode with an empty password field. Only the requested account and this login attempt were verified.
+    source: desktop/WEBPROXY.md; webproxy_probe.py; private login.har entries 9,24,28,31
+    updated_at: '2026-12-05'
+  - id: pending-session-lifetime
+    status: unknown
+    claim: The upstream enhanced-authentication session remains valid for the client's five-minute local verification window.
+    reason: Five minutes is a local expiry bound, not a promise from the school. Upstream may expire sooner.
+    verification: The successful real verification was completed promptly; the full upstream lifetime was not measured. Simulation checks local expiry without more requests.
+    source: typescript/src/client.ts; desktop/tests/webproxy.test.ts
+    updated_at: '2026-12-05'
+  - id: proxy-enrollment-writes
+    status: unknown
+    claim: The real school's enrollment mutations accept the same WebProxy session as its read-only queries.
+    reason: Real checks intentionally used only read operations; simulation models existing mutation response semantics.
+    verification: Existing HTTP simulation checks enrollment, drop/readback/replacement, CAPTCHA and ambiguous outcomes. No real enrollment or drop was submitted.
+    source: desktop/tests/http.test.ts; postman/mocks/academic/handler.cjs
+    updated_at: '2026-12-05'
+fingerprints:
+  - id: webproxy-investigation
+    date: '2026-12-05'
+    commit: codex/webproxy-login working tree
+    cli: Postman CLI 1.75.0; status command unsupported, organization search and Context Graph skipped. Captured and real school responses supply protocol evidence.

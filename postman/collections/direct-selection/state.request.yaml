@@ -1,0 +1,13 @@
+$kind: http-request
+name: Get fictional account
+order: 2000
+method: GET
+url: '{{base}}/api/state'
+scripts:
+  - type: afterResponse
+    language: text/javascript
+    code: |
+      const state = pm.response.json();
+      pm.test('fixture account signed in', () => pm.expect(state.accounts[0].signedIn).to.equal(true));
+      pm.collectionVariables.set('accountId', state.currentAccount);
+      pm.collectionVariables.set('termId', state.termId);

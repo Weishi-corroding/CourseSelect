@@ -1,0 +1,21 @@
+$kind: http-request
+name: Submit fictional teaching class once
+order: 3000
+method: POST
+url: '{{base}}/api/select'
+headers:
+  Content-Type: application/json
+  X-CSRF-Token: '{{csrf}}'
+body:
+  type: json
+  content: |-
+    {"accountId":"{{accountId}}","termId":{{termId}},"cttId":"1002","confirm":true}
+scripts:
+  - type: afterResponse
+    language: text/javascript
+    code: |
+      pm.test('single selection HTTP 200', () => pm.response.to.have.status(200));
+      const task = pm.response.json().tasks.find(t => t.section.cttId === '1002');
+      pm.test('single submission persisted', () => pm.expect(task.once).to.equal(true));
+      pm.test('one attempt', () => pm.expect(task.attempts).to.equal(1));
+      pm.test('verified enrollment', () => pm.expect(task.state).to.equal('done'));

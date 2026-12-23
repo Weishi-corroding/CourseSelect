@@ -1,0 +1,15 @@
+$kind: http-request
+name: WebProxy login entry
+order: 1000
+method: GET
+url: https://webproxy.dhu.edu.cn/login
+settings:
+  followRedirects: false
+scripts:
+  - type: afterResponse
+    language: text/javascript
+    code: |
+      pm.test('Login entry accepts the server egress', () => pm.response.to.have.status(302));
+      pm.test('Login entry redirects to the proxied school login', () => {
+        pm.expect(pm.response.headers.get('Location')).to.match(/^\/https\/[a-f0-9]+\/(?:authserver|esc-sso|identity)\/login/);
+      });

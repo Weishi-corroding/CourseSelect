@@ -1,0 +1,3 @@
+$kind: collection
+name: CourseSelect single submission (local fixture only)
+description: Run against the isolated fixture from desktop/tests/direct-selection.ts. Never target production or real school data.

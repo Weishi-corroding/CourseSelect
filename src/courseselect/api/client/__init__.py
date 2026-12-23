@@ -13,6 +13,8 @@ from .course_selection import (
     cleanup_thread_session,
     get_cookies,
     is_already_selected,
+    is_explicit_success,
+    is_definite_rejection,
     is_session_expired,
     parse_selected_courses_response,
     query_course_info,

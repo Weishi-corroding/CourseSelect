@@ -1,0 +1,10 @@
+import { readFile, writeFile } from 'node:fs/promises';
+import { createHash } from 'node:crypto';
+import { EOL } from 'node:os';
+const source = process.argv[2];
+if (!source) throw new Error('Usage: node import-snapshot.mjs <public-course-query/catalog.json>');
+const bytes = await readFile(source), data = JSON.parse(bytes);
+if (data.meta.termId !== 89 || !Array.isArray(data.rows) || data.rows.length !== data.meta.sectionCount || new Set(data.rows.map(row => row.code)).size !== data.meta.courseCount) throw new Error('Invalid public catalog snapshot');
+data.meta.revision = createHash('sha256').update(bytes).digest('hex');
+await writeFile(new URL('./src/catalog-snapshot.json', import.meta.url), JSON.stringify(data) + EOL);
+process.stdout.write(`Imported ${data.meta.courseCount} courses / ${data.meta.sectionCount} sections (${data.meta.revision}).\n`);

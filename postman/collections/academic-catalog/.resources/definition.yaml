@@ -1,0 +1,6 @@
+$kind: collection
+name: Academic catalog diagnosis
+variables:
+  jwBase: 'https://webproxy.dhu.edu.cn/https/446a5061214023323032323131446855152f7f4845a0b976a6a0aa1d0121c0'
+  termId: '85'
+  expectCourses: 'true'

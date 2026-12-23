@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-import requests
+from .webproxy_http import WebProxySession
 
 
 CAPTCHA_URL = "https://jwgl.dhu.edu.cn/dhu/captcha/code"
@@ -10,7 +10,7 @@ CAPTCHA_URL = "https://jwgl.dhu.edu.cn/dhu/captcha/code"
 
 def fetch_captcha_image(cookies, timeout: float = 15) -> bytes:
     """Fetch one captcha image using the active course-selection session."""
-    with requests.get(
+    with WebProxySession() as session, session.get(
         CAPTCHA_URL,
         headers={
             "User-Agent": (

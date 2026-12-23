@@ -1,0 +1,20 @@
+$kind: http-request
+name: WebProxy authentication policy
+order: 2000
+method: GET
+url: https://webproxy.dhu.edu.cn/https/446a50612140233230323231314468551c396b0a0faca42deda1bb464c2c/esc-sso/authn/policy?app=webproxy443
+queryParams:
+  app: webproxy443
+settings:
+  followRedirects: false
+scripts:
+  - type: afterResponse
+    language: text/javascript
+    code: |
+      pm.test('Authentication policy is available', () => pm.response.to.have.status(200));
+      const data = pm.response.json();
+      pm.test('School accepts the policy request', () => pm.expect(String(data.code)).to.equal('0'));
+      pm.test('Policy includes the current password-encryption parameters', () => {
+        pm.expect(data.data.param.publicKey).to.be.a('string').and.not.empty;
+        pm.expect(data.data.param.publicKeyId).to.be.a('string').and.not.empty;
+      });

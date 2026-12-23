@@ -1,6 +1,7 @@
 # Local application data
 accounts.json
 cookies.json
+login.har
 courses.json
 delete_courses.json
 selected_courses.json
@@ -65,3 +66,12 @@ msedgedriver.exe.old
 # OS
 Thumbs.db
 .DS_Store
+
+# Keep regression tests reviewable
+!desktop/tests/
+!desktop/vpn/test_*.py
+!typescript/tests/
+!tests/
+/tests/*
+!/tests/test_selected_courses.py
+!/tests/test_mutation_results.py

@@ -1,0 +1,23 @@
+$kind: http-request
+name: WebProxy student identity
+order: 1000
+method: POST
+url: '{{jwBase}}/dhu/studentui/initstudinfo'
+headers:
+  Cookie: '{{vpnCookie}}'
+  Origin: https://webproxy.dhu.edu.cn
+  Referer: '{{jwBase}}/dhu/index'
+  X-Requested-With: XMLHttpRequest
+settings:
+  followRedirects: false
+scripts:
+  - type: afterResponse
+    language: text/javascript
+    code: |
+      pm.test('WP1: Student query HTTP 200', () => pm.response.to.have.status(200));
+      const data = pm.response.json();
+      pm.test('WP2: Student query success=true', () => pm.expect(data.success).to.equal(true));
+      pm.test('WP3: Student identity matches authenticated account', () => {
+        // Compare locally without placing either student number in assertion failure output.
+        pm.expect(String(data.studBasis?.basisNo) === String(pm.variables.get('studentNo'))).to.equal(true);
+      });

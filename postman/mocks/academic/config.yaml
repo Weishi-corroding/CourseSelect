@@ -1,0 +1,10 @@
+version: 1
+name: dhu-academic-contract
+slug: dhu-academic-contract
+protocol: http
+port: 4904
+interceptRequests: true
+scenarios:
+  - name: default
+    path: ./handler.cjs
+    default: true

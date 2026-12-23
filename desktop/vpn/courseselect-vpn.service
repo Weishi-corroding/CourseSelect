@@ -1,0 +1,28 @@
+[Unit]
+Description=CourseSelect isolated per-account iSecSP broker
+Requires=isecsp-lab-egress.service opt-isecsp-payload.mount
+After=isecsp-lab-egress.service opt-isecsp-payload.mount
+
+[Service]
+Type=simple
+User=root
+Group=root
+Slice=isecsp-lab.slice
+ExecStart=/usr/bin/python3 /opt/isecsp/controller/bridge.py --serve /run/courseselect-vpn/broker.sock --app-user courseselect
+RuntimeDirectory=courseselect-vpn
+RuntimeDirectoryMode=0750
+NoNewPrivileges=yes
+CapabilityBoundingSet=CAP_SYS_ADMIN CAP_NET_ADMIN CAP_NET_RAW CAP_DAC_OVERRIDE CAP_CHOWN CAP_SETUID CAP_SETGID CAP_SETPCAP
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
+UMask=0077
+LimitCORE=0
+LimitFSIZE=8388608
+Restart=on-failure
+RestartSec=5
+TimeoutStopSec=90
+
+# This supervisor creates host-visible per-account mounts for systemd units.
+# Mount-namespace isolation belongs on its workers, not on this supervisor.
+
+[Install]
+WantedBy=multi-user.target

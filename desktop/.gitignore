@@ -1,0 +1,11 @@
+node_modules/
+dist/
+dist-electron/
+release/
+smoke-*/
+.cache/
+.runtime/
+*.log
+smoke-*.log
+!tests/
+!tests/**
