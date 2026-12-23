@@ -29,7 +29,7 @@ from course_service import (
     get_cookies, sccourse, cancelSC, send_push_notification,
     query_course_info, access_judge, cleanup_thread_session, is_already_selected,
     query_selected_courses, parse_selected_courses_response,
-    is_session_expired, refresh_cookies_for_user,
+    is_session_expired, refresh_cookies_for_user, is_explicit_success, is_definite_rejection,
 )
 
 file_lock = QMutex()
@@ -143,12 +143,13 @@ class SingleCourseWorker(SessionRefreshMixin, InterruptibleThread):
                         continue
 
                     if not result_str:
-                        self.handle_soft_ban("空响应")
-                        continue
+                        self.log_signal.emit(f"⚠️ [{self.display_name()}] 选课结果未确认，已停止提交，请回查已选及申请列表。")
+                        self.is_running = False
+                        break
 
                     try:
                         res_json = json.loads(result_str)
-                        if res_json.get("msg") == "F" or res_json.get("capType") == "Empty":
+                        if isinstance(res_json, dict) and (res_json.get("msg") == "F" or res_json.get("capType") == "Empty"):
                             # --- 验证码处理：弹窗请求用户输入 ---
                             self.log_signal.emit(f"⚠️ [{self.display_name()}] 需要验证码，正在请求用户输入...")
                             self.captcha_code = ""
@@ -176,11 +177,9 @@ class SingleCourseWorker(SessionRefreshMixin, InterruptibleThread):
                                 self.log_signal.emit(f"⚠️ [{self.display_name()}] 验证码输入超时(120s)，继续轮询")
                                 self.msleep(1000)
                                 continue
-                        is_success = res_json.get("success") is True and res_json.get("msg") != "F"
-                        if not isinstance(res_json, dict):
-                            is_success = "true" in str(res_json).lower()
+                        is_success = is_explicit_success(result_str)
                     except json.JSONDecodeError:
-                        is_success = "true" in result_str and "Empty" not in result_str and "F" not in result_str
+                        is_success = False
 
                     if is_success:
                         self.handle_success()
@@ -190,6 +189,10 @@ class SingleCourseWorker(SessionRefreshMixin, InterruptibleThread):
                         self.log_signal.emit(
                             f"✅ [{self.display_name()}] 该课程已选中，线程结束。"
                             f"（教务返回：{result_str.strip()[:120]}）")
+                        break
+                    elif not is_definite_rejection(result_str):
+                        self.log_signal.emit(f"⚠️ [{self.display_name()}] 选课结果未确认，已停止提交，请回查已选及申请列表。")
+                        self.is_running = False
                         break
                     elif "Full" in result_str or "满" in result_str:
                         if self.retry_count % 10 == 0:
@@ -402,11 +405,15 @@ class PickUpWorker(SessionRefreshMixin, InterruptibleThread):
                                         except:
                                             pass
 
-                                        if "true" in str(sc_res) or "成功" in str(sc_res):
+                                        if is_explicit_success(sc_res):
                                             self.handle_success(ctt_id, class_no, course_name)
                                         elif is_already_selected(sc_res):
                                             # 已选上（可能是在教务端手动选的）→ 收工
                                             self._stop_already_selected(sc_res)
+                                            break
+                                        elif not is_definite_rejection(sc_res):
+                                            self.log_signal.emit("⚠️ 选课结果未确认，已停止提交，请回查已选及申请列表。")
+                                            self.is_running = False
                                             break
                                         else:
                                             self.log_signal.emit(f"❌ [{course_name}] 班级[{class_no}] 抢课失败: {sc_res}")
@@ -639,12 +646,12 @@ class UpgradeWorker(SessionRefreshMixin, InterruptibleThread):
                                 self.handle_expired_session(self.user_name)
                                 break
                             self.log_signal.emit(f"📝 退课结果 [{current_name}]: {cancel_res}")
-                            cancel_text = re.sub(r"\s+", "", str(cancel_res))
-                            current_course_dropped = (
-                                '"success":true' in cancel_text or "成功" in cancel_text
-                            )
+                            current_course_dropped = is_explicit_success(cancel_res)
                             if not current_course_dropped:
-                                self.log_signal.emit("⚠️ 退课可能失败，仍尝试选课...")
+                                self.log_signal.emit("⚠️ 退课结果未确认，已停止换课，请核对已选课程。")
+                                self.is_running = False
+                                self.finished_signal.emit()
+                                return
 
                         self.log_signal.emit(f"🚀 发起选课请求 -> {target_ctt_id} {target_name}")
                         cap = "1234" if self.use_cap_code else ""
@@ -674,7 +681,7 @@ class UpgradeWorker(SessionRefreshMixin, InterruptibleThread):
                         except (TypeError, ValueError, json.JSONDecodeError):
                             pass
 
-                        if "true" in str(sc_res).lower() or "成功" in str(sc_res):
+                        if is_explicit_success(sc_res):
                             msg = f"🎉 升级成功！{current_name} → {target_name}"
                             self.log_signal.emit(msg)
                             self.success_signal.emit(f"{self.current_ctt_id}→{target_ctt_id}")
@@ -689,6 +696,12 @@ class UpgradeWorker(SessionRefreshMixin, InterruptibleThread):
                             self.log_signal.emit(
                                 f"✅ [{target_name}] 该课程已选中，升级目标已达成，线程结束。"
                                 f"（教务返回：{str(sc_res).strip()[:120]}）")
+                            self.is_running = False
+                            self.finished_signal.emit()
+                            return
+
+                        if not is_definite_rejection(sc_res):
+                            self.log_signal.emit("⚠️ 选课结果未确认，已停止换课，请回查已选及申请列表。")
                             self.is_running = False
                             self.finished_signal.emit()
                             return
@@ -738,7 +751,13 @@ class PreWorkThread(SessionRefreshMixin, InterruptibleThread):
                         self.log_signal.emit(f"  📝 结果: {result}")
                     except Exception as e:
                         self.log_signal.emit(f"  ⚠️ 异常: {e}")
-                        break
+                        self.log_signal.emit("⚠️ 退课结果未确认，已停止前置操作，请回查已选课程。")
+                        self.is_running = False
+                        return
+                    if not is_session_expired(result) and not is_explicit_success(result) and not is_definite_rejection(result):
+                        self.log_signal.emit("⚠️ 退课结果未确认，已停止前置操作，请回查已选课程。")
+                        self.is_running = False
+                        return
                     if not is_session_expired(result) or not self.handle_expired_session(cc):
                         break
                 self.msleep(int(self.interval * 1000))

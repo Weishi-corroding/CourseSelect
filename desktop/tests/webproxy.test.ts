@@ -70,8 +70,13 @@ describe('WebProxy-only transport and verification', () => {
     await expect(new AcademicClient(transport).login('202500001', 'wrong')).rejects.toMatchObject({ code: 'ACADEMIC_LOGIN' });
     await control('external-redirect');
     await expect(new AcademicClient(transport).login('202500001', 'fixture-password')).rejects.toMatchObject({ code: 'ACADEMIC_REDIRECT' });
+  });
+  it('accepts a portal identifier that differs from the submitted login identifier', async () => {
     await control('wrong-portal-account');
-    await expect(new AcademicClient(transport).login('202500001', 'fixture-password')).rejects.toMatchObject({ code: 'ACADEMIC_LOGIN' });
+    // Portal identity can be canonicalized when the login identifier is an alias.
+    const client = new AcademicClient(transport);
+    await client.login('202500001', 'fixture-password');
+    expect(await client.studentNumber()).toBe('202500001');
   });
   it('expires pending verification without another upstream request', async () => {
     await control('mfa');

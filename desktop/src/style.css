@@ -585,12 +585,10 @@ a {
   border-color: var(--border);
   box-shadow: var(--shadow);
 }
-.desktop-shared .cs-tabs button:nth-child(2) {
+.desktop-shared .cs-tabs button[data-tab="catalog"] {
   order: -1;
 }
-.desktop-shared .cs-tabs button:nth-child(3) {
-  display: none;
-}
+
 .desktop-shared .cs-toolbar {
   justify-content: flex-start;
   gap: 12px;
@@ -983,9 +981,7 @@ a {
 }
 .task-execution > .work-row:first-child {
   display: grid;
-  grid-template-columns:
-    minmax(150px, 1.3fr) 105px 105px minmax(180px, 1.4fr)
-    auto;
+  grid-template-columns: 105px 105px minmax(180px, 1fr) auto;
   gap: 12px;
   align-items: end;
   padding-bottom: 22px;
@@ -1021,8 +1017,20 @@ a {
   min-width: 0;
 }
 .task > .inline {
+  padding-right: 90px;
   font-size: 12px;
   line-height: 1.8;
+}
+.task select.task-mode {
+  position: absolute;
+  top: 16px;
+  right: 16px;
+  width: auto;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+  cursor: pointer;
 }
 .task strong {
   font-weight: 550;
@@ -1103,6 +1111,21 @@ a {
 }
 .people-list + .work-row {
   margin-top: 16px;
+}
+.login-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+.work-row select.login-connection {
+  width: auto;
+  min-width: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+  padding: 6px 4px;
+  cursor: pointer;
 }
 .workspace--logs .work-heading h2 {
   display: none;
@@ -1253,10 +1276,10 @@ a {
     grid-column: span 2;
   }
   .task-execution > .work-row:first-child {
-    grid-template-columns: 1fr 90px 90px;
+    grid-template-columns: 90px 90px 1fr;
   }
-  .task-execution > .work-row:first-child > label:nth-child(4) {
-    grid-column: span 2;
+  .task-execution > .work-row:first-child > .primary {
+    grid-column: 1/-1;
   }
   .workspace--settings {
     grid-template-columns: 1fr;
@@ -1472,10 +1495,7 @@ a {
   .task-execution > .work-row:first-child {
     grid-template-columns: 1fr 1fr;
   }
-  .task-execution > .work-row:first-child > label:first-child {
-    grid-column: 1/-1;
-  }
-  .task-execution > .work-row:first-child > label:nth-child(4) {
+  .task-execution > .work-row:first-child > label:nth-child(3) {
     grid-column: 1/-1;
   }
   .task-execution > .work-row:first-child > .primary {

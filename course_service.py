@@ -95,6 +95,29 @@ def is_already_selected(response):
     return any(marker in text for marker in ALREADY_SELECTED_MARKERS)
 
 
+def is_explicit_success(response):
+    """Only acknowledge an explicit positive JSON response from a mutation."""
+    try:
+        value = json.loads(response) if isinstance(response, str) else response
+    except (TypeError, ValueError):
+        return False
+    if value is True:
+        return True
+    return (isinstance(value, dict) and value.get("success") is True
+            and value.get("msg") != "F" and value.get("capType") != "Empty")
+
+
+def is_definite_rejection(response):
+    """A known rejection can be retried; unknown mutation responses require a stop."""
+    try:
+        value = json.loads(response) if isinstance(response, str) else response
+    except (TypeError, ValueError):
+        return False
+    return value is False or (isinstance(value, dict) and (
+        value.get("success") is False or value.get("success") == "false"
+        or value.get("msg") == "F" or value.get("capType") == "Empty"))
+
+
 # 登录态失效时教务不会返回业务 JSON，而是把请求跳回统一身份认证：响应体要么是
 # 一段带 /dhu/casLogin 的跳转脚本，要么直接就是登录页 HTML。
 SESSION_EXPIRED_MARKERS = ("/dhu/casLogin", "cas.dhu.edu.cn")
@@ -177,13 +200,13 @@ def _selected_course_rows(payload):
     if isinstance(payload, list):
         return payload
     if not isinstance(payload, dict):
-        return []
+        return None
 
     for key in _SELECTED_COURSE_KEYS:
         value = payload.get(key)
         if isinstance(value, dict):
             rows = _selected_course_rows(value)
-            if rows:
+            if rows is not None:
                 return rows
         elif isinstance(value, list):
             # 命中即返回：enrollCourses 为空就是"确实没选课"，不能再去翻其它键
@@ -192,7 +215,7 @@ def _selected_course_rows(payload):
     # 有些接口在只返回一门课程时会直接把该课程对象放在顶层。
     if any(key in payload for key in ("courseCode", "kcbh", "cttId", "classNo")):
         return [payload]
-    return []
+    return None
 
 
 def parse_selected_courses_response(response):
@@ -223,7 +246,10 @@ def parse_selected_courses_response(response):
     elif not isinstance(payload, list):
         raise ValueError("服务器返回的数据格式无法识别，请更新 Cookie 后重试。")
 
-    return _selected_course_rows(payload), payload
+    rows = _selected_course_rows(payload)
+    if rows is None:
+        raise ValueError("服务器返回的数据格式无法识别，已保留原有课程，请稍后重试。")
+    return rows, payload
 
 def _log_to_file(msg):
     try:

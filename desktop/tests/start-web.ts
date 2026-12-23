@@ -24,7 +24,7 @@ const runtime = new DesktopRuntime({
     if (process.env.COURSESELECT_WEBPROXY_E2E !== '1') throw new Error("Real upstream requests forbidden in browser tests");
     const target = new URL(String(input));
     if (target.origin !== 'https://webproxy.dhu.edu.cn') throw new Error('Only the WebProxy fixture is allowed');
-    const response = await fetch('http://127.0.0.1:4900/academic' + target.pathname + target.search, init);
+    const response = await fetch((process.env.ACADEMIC_TEST_BASE || 'http://127.0.0.1:4900/academic') + target.pathname + target.search, init);
     Object.defineProperty(response, 'url', { value: target.href });
     return response;
   },

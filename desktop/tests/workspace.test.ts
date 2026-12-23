@@ -68,7 +68,7 @@ const view: DesktopView = {
   ],
   background: true,
   settings: {
-    concurrency: 6,
+    pickupInterval: 0.5,
     interval: 0.5,
     theme: "dark",
     pushConfigured: true,
@@ -98,10 +98,30 @@ async function page(name: string, value = view) {
 }
 const click = async (el: Element) =>
   act(async () => (el as HTMLElement).click());
+it.each([
+  ['watching', 99, 0], ['watching', 100, 100], ['watching', 199, 100],
+  ['watching', 200, 200], ['pending', 127, 100], ['paused', 127, 127],
+  ['done', 127, 127], ['captcha', 127, 127], ['uncertain', 127, 127],
+] as const)('shows pickup checks for %s at %i refreshes', async (state, checks, displayed) => {
+  const snapshot = structuredClone(view);
+  Object.assign(snapshot.tasks[0], { state, checks, attempts: 7 });
+  const { el } = await page('tasks', snapshot);
+  expect(el.querySelector('.task')?.textContent).toContain(`已检查 ${displayed} 次`);
+  expect(el.querySelector('.task')?.textContent).not.toContain('已提交');
+});
+it('continues showing submission attempts for direct tasks', async () => {
+  const snapshot = structuredClone(view);
+  Object.assign(snapshot.tasks[0], { mode: 'direct', checks: 127, attempts: 7 });
+  const { el } = await page('tasks', snapshot);
+  expect(el.querySelector('.task')?.textContent).toContain('已提交 7 次');
+});
 it("shows full course/teacher/id labels and requires confirmation for batch starts", async () => {
   vi.spyOn(window, "confirm").mockReturnValue(true);
   const { el, action } = await page("tasks");
   expect(el.textContent).toContain("数据结构 · 冯向阳 · 课程编号 294277");
+  expect(el.querySelector('[aria-label="并发上限"]')).toBeNull();
+  expect(el.querySelector('[aria-label="抢课间隔"]')).not.toBeNull();
+  expect(el.querySelector('[aria-label="捡漏间隔"]')).not.toBeNull();
   await click(el.querySelector('[aria-label="选择任务 294277"]')!);
   await click(
     [...el.querySelectorAll("button")].find(
@@ -113,7 +133,6 @@ it("shows full course/teacher/id labels and requires confirmation for batch star
     expect.objectContaining({
       ids: ["task1"],
       confirm: true,
-      mode: "pickup",
       interval: 0.5,
     }),
   );
@@ -134,6 +153,14 @@ it("does not start when the user cancels or settings fail", async () => {
     "/desktop/start-many",
     expect.anything(),
   );
+});
+it('provides a separate mode menu on each selection task', async () => {
+  const { el, action } = await page('tasks');
+  expect(el.querySelector('[aria-label="启动模式"]')).toBeNull();
+  const picker = el.querySelector<HTMLSelectElement>('[aria-label="任务启动模式 294277"]')!;
+  expect(picker.closest('article')).not.toBeNull();
+  await act(async () => { picker.value = 'direct'; picker.dispatchEvent(new Event('change', { bubbles: true })); });
+  expect(action).toHaveBeenCalledWith('/desktop/task-mode', { id: 'task1', mode: 'direct' });
 });
 it("exposes migration, full fetch, batch login, push and theme controls", async () => {
   const { el, action } = await page("settings");
@@ -158,6 +185,38 @@ it("renders logs and exports without displaying stored secrets", async () => {
     )!,
   );
   expect(action).toHaveBeenCalledWith("/desktop/export-logs");
+});
+it('excludes one-shot submission records from the pending plans list', async () => {
+  const snapshot = structuredClone(view);
+  snapshot.tasks[0].once = true;
+  const { el } = await page('tasks', snapshot);
+  expect(el.querySelector('[aria-label="选择任务 294277"]')).toBeNull();
+  expect(el.querySelectorAll('.task')).toHaveLength(0);
+});
+it('clears successful tasks without selecting them and follows the current account scope', async () => {
+  const snapshot = structuredClone(view); snapshot.tasks[0].state = 'done';
+  const { el, action } = await page('tasks', snapshot);
+  const button = [...el.querySelectorAll('button')].find(button => button.textContent === '清除已成功任务')!;
+  expect(button.disabled).toBe(false);
+  await click(button);
+  expect(action).toHaveBeenCalledWith('/desktop/clear-successful', { accountId: 'a' });
+  const all = [...el.querySelectorAll('label')].find(label => label.textContent?.includes('显示所有选课人'))!.querySelector('input')!;
+  await click(all); await click(button);
+  expect(action).toHaveBeenLastCalledWith('/desktop/clear-successful', { allAccounts: true });
+});
+it('selects the connection beside the batch login button and submits it for the selected accounts', async () => {
+  const { el, action } = await page('settings');
+  const picker = el.querySelector<HTMLSelectElement>('[aria-label="更新登录态使用的链路"]')!;
+  const login = [...el.querySelectorAll('button')].find(button => button.textContent === '更新所选账号登录态')!;
+  expect(login.nextElementSibling).toBe(picker);
+  expect(picker.closest('form')).toBeNull();
+  expect(login.disabled).toBe(true);
+  expect(picker.value).toBe('webproxy');
+  await click(el.querySelector('[aria-label="批量登录 虚构选课人"]')!);
+  await act(async () => { picker.value = 'direct'; picker.dispatchEvent(new Event('change', { bubbles: true })); });
+  expect(action).not.toHaveBeenCalled();
+  await click(login);
+  expect(action).toHaveBeenCalledWith('/desktop/login-many', { accountIds: ['a'], connectionMode: 'direct' });
 });
 it("selects the official 2026 spring ID when starting a catalog fetch", async () => {
   vi.spyOn(window, "confirm").mockReturnValue(true);

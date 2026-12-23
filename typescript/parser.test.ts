@@ -1,5 +1,24 @@
 import { describe, expect, it } from 'vitest';
-import { parseSections, parseSelected } from './src/parser';
+import { parseSections, parseSelected, selectionMessage, selectionResult } from './src/parser';
+
+describe('academic selection response messages', () => {
+  it.each([
+    [{ success: false, msg: ['未开放选课任务！'] }, '未开放选课任务！'],
+    [{ msg: '  未开放选课任务！  ' }, '未开放选课任务！'],
+    [{ message: ['选课未开放', '请稍后重试'] }, '选课未开放；请稍后重试'],
+    [{ msg: [null, '', {}], message: '选课未开放' }, '选课未开放'],
+    [{ msg: [['选课未开放'], '请稍后重试'] }, '选课未开放；请稍后重试'],
+    [false, ''],
+  ])('reads string and array messages from %j', (response, expected) => {
+    expect(selectionMessage(response)).toBe(expected);
+  });
+  it('keeps CAPTCHA, duplicate selection and uncertain result handling for array messages', () => {
+    expect(selectionResult({ success: false, msg: ['F'] })).toBe('captcha');
+    expect(selectionResult({ success: false, msg: ['已经选了该课程'] })).toBe('already');
+    expect(selectionResult({ success: false, msg: ['未开放选课任务！'] })).toBe('rejected');
+    expect(selectionResult({ msg: ['未开放选课任务！'] })).toBe('uncertain');
+  });
+});
 
 it('preserves selected course aliases, categories and display fields without credential fields', () => {
   const [course] = parseSelected({ enrollCourses: [{ crCode: 'C1', crName: '测试', courseId: 123, teacherName: '教师', classNum: 2, catetory: '必修', teachingClass: '教学班', remark: '<script>text</script>', password: 'never-expose', token: 'private-token' }] });

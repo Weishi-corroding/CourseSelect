@@ -1,6 +1,6 @@
 import { AcademicClient, CourseSelectError } from './client';
 import { hasWebProxySession } from './webproxy';
-import { selectionResult } from './parser';
+import { selectionResult, selectionMessage } from './parser';
 import { rememberApplications, applicationView, withdrawApplication, type ApplicationDropLedger } from './applications';
 import type { ApplicationSnapshot } from './types';
 import type { SerializedCookieJar } from 'tough-cookie';
@@ -116,9 +116,10 @@ export class CourseSelectManager {
     const account = this.account(task.accountId);
     if (['pending', 'uncertain'].includes(task.state)) throw new CourseSelectError('ACADEMIC_UNCERTAIN', '已有提交结果待确认，先刷新已选课程，不重复发送。');
     if (account.expired) throw new CourseSelectError('ACADEMIC_SESSION', '请先重新登录教务账号。');
-    task.state = 'pending'; task.message = '提交已开始，等待教务确认。'; task.attempts++; task.updatedAt = this.now(); await this.save();
+    task.state = 'pending'; task.message = '提交已开始，等待教务确认。'; task.attempts++; task.updatedAt = this.now();
     try {
-      const result = selectionResult(await this.client(account).select(task.section.cttId, captcha));
+      const response = await this.client(account).select(task.section.cttId, captcha);
+      const result = selectionResult(response);
       if (result === 'captcha') { task.state = 'captcha'; task.message = '需要图片验证码，请打开选课页输入后确认。'; await this.save(); await this.notify(task, '选课需要验证码'); return; }
       if (result === 'accepted' || result === 'already') {
         const currentSelection = await this.read(account, client => client.selected());
@@ -127,7 +128,7 @@ export class CourseSelectManager {
         const confirmed = selected.some(c => c.cttId === task.section.cttId || c.courseCode === task.section.courseCode && c.classNo === task.section.classNo);
         task.state = confirmed || applied ? 'done' : 'uncertain'; task.message = confirmed ? '已选课程回读确认成功。' : applied ? '选课申请已提交，等待录取。' : '教务已接受，但已选及申请列表尚未确认，请手动刷新。';
       } else if (result === 'uncertain') { task.state = 'uncertain'; task.message = '教务返回了无法识别的结果，已停止自动重发；请查询已选课程。'; }
-      else { task.state = 'watching'; task.message = '本次选课未获接受，等待下一次余量检查。'; task.nextAt = this.now() + task.interval * 1000; }
+      else { task.state = 'watching'; task.message = selectionMessage(response) || '未能解析教务返回的具体原因。'; task.nextAt = this.now() + task.interval * 1000; }
     } catch (error) { task.state = 'uncertain'; task.message = '请求结果未确认，已停止自动重发；请查询已选课程。'; }
     await this.save(); if (['done', 'uncertain'].includes(task.state)) await this.notify(task, task.state === 'done' ? account.selected.some(c => c.cttId === task.section.cttId) ? '选课成功' : '选课申请已提交' : '选课结果待确认');
   }
@@ -187,14 +188,15 @@ export class CourseSelectManager {
     }
     const account = this.account();
     if (path === '/applications' || path === '/applications/withdraw') {
+      const target = body.accountId === undefined ? account : this.account(String(body.accountId));
       const refresh = async () => {
-        const result = await this.read(account, client => client.selected());
+        const result = await this.read(target, client => client.selected());
         if (result.applications === undefined) throw new CourseSelectError('ACADEMIC_FORMAT', '教务响应未提供已申请课程，原缓存已保留。');
-        await this.selected(account, result);
+        await this.selected(target, result);
       };
       if (path === '/applications') await refresh();
-      else await withdrawApplication(account, body, this.state!.applicationDrops ??= {}, {
-        refresh, save: () => this.save(), submit: (code, classNo) => this.client(account).drop(code, classNo, '1'),
+      else await withdrawApplication(target, body, this.state!.applicationDrops ??= {}, {
+        refresh, save: () => this.save(), submit: (code, classNo) => this.client(target).drop(code, classNo, '1'),
       });
       return this.view();
     }
@@ -216,7 +218,7 @@ export class CourseSelectManager {
           return { accountId: target.id, termId, timetable: target.timetable!, cached: false, readOnly: false } satisfies SelectedSemesterView;
         }
       }
-      const courses = await this.read(target, client => client.selectedSemester(target.username, termId));
+      const courses = await this.read(target, async client => client.selectedSemester(await client.studentNumber(), termId));
       let catalog = this.state!.semesterCatalogs![String(termId)], warning: string | undefined;
       try { if (courses.length) catalog = await this.selectionCatalog(target, termId, courses); }
       catch { warning = '该学期课程库暂时无法补全，已保留课表记录。'; }
@@ -283,17 +285,33 @@ export class CourseSelectManager {
     if (path === '/upgrade') {
       if (body.confirm !== true) throw new CourseSelectError('ACADEMIC_INPUT', '请确认先退旧课、再选目标班级。');
       const section = this.section(String(body.cttId));
-      const enrolled = await this.selected(account), current = enrolled.find(c => c.cttId === body.currentCttId);
+      const enrolled = account.selected, current = enrolled.find(c => c.cttId === body.currentCttId);
       if (body.termId !== undefined && Number(body.termId) !== account.timetable?.termId) throw new CourseSelectError('ACADEMIC_INPUT', '选课学期已变化，请刷新已选课程后再操作。');
       if (!current || current.cttId === section.cttId) throw new CourseSelectError('ACADEMIC_INPUT', '请选择有效的当前课程与不同目标班级。');
       if (enrolled.some(c => c.cttId === section.cttId || c.courseCode === section.courseCode && c.classNo === section.classNo)) throw new CourseSelectError('ACADEMIC_INPUT', '目标班级已经选中，未退掉当前课程。');
       const seats = await this.read(account, client => client.available(section.courseCode));
       if (!seats.some(c => String(c.cttId) === section.cttId && Number(c.maxCnt) > Number(c.enrollCnt))) throw new CourseSelectError('ACADEMIC_FULL', '目标班级当前没有空位，未退掉旧课。');
-      // Use the same durable drop and selection paths; never call either twice after an unknown result.
+      // Send the drop and replacement before persisting their results.
       const task: SelectionTask = { id: globalThis.crypto.randomUUID(), accountId: account.id, section, kind: 'upgrade', current,
         state: 'paused', interval: 10, nextAt: this.now(), message: '准备确认退课与换课。', attempts: 0, updatedAt: this.now() };
-      this.state!.tasks.push(task); await this.save();
-      await this.route('/drop', { courseCode: current.courseCode, classNo: current.classNo, confirm: true });
+      this.state!.tasks.push(task);
+      const key = `${account.id}:${current.courseCode}:${current.classNo}`;
+      if (this.state!.drops[key] === 'pending') throw new CourseSelectError('ACADEMIC_UNCERTAIN', '已有退课结果待确认，请先在教务系统核对。');
+      this.state!.drops[key] = 'pending';
+      try {
+        const result = selectionResult(await this.client(account).drop(current.courseCode, current.classNo));
+        if (result === 'rejected' || result === 'captcha') {
+          delete this.state!.drops[key]; task.state = 'failed';
+          throw new CourseSelectError('ACADEMIC_REJECTED', '教务拒绝退课，未继续选课。');
+        }
+        if (result !== 'accepted') throw new CourseSelectError('ACADEMIC_UNCERTAIN', '退课结果未知，已停止后续选课，请回查已选。');
+        this.state!.drops[key] = 'done'; task.dropConfirmed = true;
+        account.selected = account.selected.filter(c => c.courseCode !== current.courseCode || c.classNo !== current.classNo);
+      } catch (error) {
+        if (task.state !== 'failed') task.state = 'uncertain';
+        task.message = error instanceof Error ? error.message : '退课结果未知，已停止后续选课。';
+        await this.save(); throw error;
+      }
       await this.submit(task);
       if (task.state !== 'done') { task.message = '旧课已退，目标班级尚未确认选中。请立即核对已选课程。'; if (task.state === 'watching') task.state = 'failed'; await this.notify(task, '换课需要确认'); }
       return this.view();

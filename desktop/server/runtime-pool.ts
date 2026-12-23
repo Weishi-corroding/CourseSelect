@@ -5,12 +5,16 @@ import { DesktopRuntime } from './runtime';
 import { createVaultStore } from './vault';
 import { createServerCipher } from './cipher';
 import type { Notice } from '../shared/types';
+import { createDesktopVpn } from './vpn';
 
-function managed(directory: string, override?: DesktopRuntime, authorize?: () => Promise<boolean>) {
+function managed(directory: string, override?: DesktopRuntime, authorize?: () => Promise<boolean>, desktop = false) {
   const storage = createVaultStore(directory, createServerCipher(directory));
   const notices: Notice[] = [];
   let sequence = 0;
   let blocked = false;
+  const vpn = !override && desktop && (process.platform === 'win32' || process.env.COURSESELECT_ISEC2SOCKS_URL)
+    ? createDesktopVpn({ apiUrl: process.env.COURSESELECT_ISEC2SOCKS_URL,
+        socksPort: process.env.COURSESELECT_VPN_SOCKS_PORT ? Number(process.env.COURSESELECT_VPN_SOCKS_PORT) : undefined }) : undefined;
   const pause = async () => { if (!blocked) { blocked = true; await runtime.dispatch('/stop-all'); } };
   const permitted = async () => {
     const allowed = !authorize || await authorize().catch(() => false);
@@ -19,16 +23,16 @@ function managed(directory: string, override?: DesktopRuntime, authorize?: () =>
   };
   const guardedFetch: typeof fetch = async (input, init) => {
     if (!await permitted()) throw new Error('统一账号已到期、停用或无课程权限，任务已停止。');
-    return globalThis.fetch(input, init);
+    return vpn ? vpn.fetch(input, init) : globalThis.fetch(input, init);
   };
-  const runtime = override ?? new DesktopRuntime({ storage, fetch: guardedFetch,
+  const runtime = override ?? new DesktopRuntime({ storage, fetch: guardedFetch, vpn,
     notify: async value => { notices.push({ id: ++sequence, title: value.title, body: value.body }); if (notices.length > 100) notices.shift(); },
   });
-  return { directory, storage, runtime, notices, permitted, get cursor() { return sequence; } };
+  return { directory, storage, runtime, notices, permitted, close: () => runtime.close(), get cursor() { return sequence; } };
 }
 
 export function createRuntimePool(directory: string, central: boolean, override?: DesktopRuntime, authorize?: (id:string) => Promise<boolean>) {
-  const local = managed(directory, override);
+  const local = managed(directory, override, undefined, !central);
   const owners = new Map<string, ReturnType<typeof managed>>();
   async function ownerHash(hash: string) {
     let entry = owners.get(hash);

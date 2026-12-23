@@ -6,3 +6,4 @@ export * from './manager';
 export * from './timetable';
 export * from './teaching-plan';
 export * from './semester';
+export * from './scheduler';

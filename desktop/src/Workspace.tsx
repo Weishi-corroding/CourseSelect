@@ -1,7 +1,9 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { DesktopView, DesktopTask } from "../shared/types";
 import { semesterName, semesters } from "../../typescript/src/semester";
 import WebProxyVerification from "../../typescript/src/WebProxyVerification";
+import VpnPanel from "./VpnPanel";
+import type { ConnectionMode } from "../../typescript/src/types";
 export interface WorkspaceProps {
   view: DesktopView;
   request<T>(path: string, body?: Record<string, unknown>): Promise<T>;
@@ -32,18 +34,17 @@ export default function Workspace({
   const [manual, setManual] = useState(""),
     [dropCode, setDropCode] = useState(""),
     [dropClass, setDropClass] = useState("");
-  const [mode, setMode] = useState("pickup"),
-    [time, setTime] = useState(""),
+  const [time, setTime] = useState(""),
     [old, setOld] = useState("");
   const [interval, setInterval] = useState(view.settings.interval),
-    [concurrency, setConcurrency] = useState(view.settings.concurrency),
+    [pickupInterval, setPickupInterval] = useState(view.settings.pickupInterval),
     [pushToken, setPushToken] = useState("");
   const [name, setName] = useState(""),
     [username, setUsername] = useState(""),
     [password, setPassword] = useState(""),
     [editing, setEditing] = useState(""),
-    [remember, setRemember] = useState(true),
     [people, setPeople] = useState<Set<string>>(new Set());
+  const [connectionMode, setConnectionMode] = useState<ConnectionMode>("webproxy");
   const [term, setTerm] = useState(89),
     [codes, setCodes] = useState(""),
     [skipWait, setSkipWait] = useState(false),
@@ -53,13 +54,22 @@ export default function Workspace({
     image: string;
     code: string;
   }>();
+  const logsRef = useRef<HTMLDivElement>(null);
+  const followLogs = useRef(true);
+  useLayoutEffect(() => {
+    if (page === "logs") followLogs.current = true;
+  }, [page, logFilter]);
+  useLayoutEffect(() => {
+    if (page === "logs" && followLogs.current && logsRef.current)
+      logsRef.current.scrollTop = logsRef.current.scrollHeight;
+  }, [page, logFilter, view.logs]);
   useEffect(() => {
     setInterval(view.settings.interval);
-    setConcurrency(view.settings.concurrency);
-  }, [view.settings.interval, view.settings.concurrency]);
+    setPickupInterval(view.settings.pickupInterval);
+  }, [view.settings.interval, view.settings.pickupInterval]);
   const account = view.accounts.find((a) => a.id === view.currentAccount);
   const tasks = view.tasks.filter(
-    (t) => allAccounts || t.accountId === view.currentAccount,
+    (t) => !t.once && !t.groupedInto && (allAccounts || t.accountId === view.currentAccount),
   );
   const ids = tasks.filter((t) => checked.has(t.id)).map((t) => t.id);
   const toggle = (
@@ -75,15 +85,15 @@ export default function Workspace({
   async function start() {
     if (
       !window.confirm(
-        `确认${time ? "定时" : "立即"}启动所选 ${ids.length} 项计划？\n模式：${labels[mode]}，间隔 ${interval} 秒，并发 ${concurrency}。\n所选退课计划会先执行，全部确认后才开始该账号的选课。升级可能失去旧课。`,
+        `确认${time ? "定时" : "立即"}启动所选 ${ids.length} 项计划？\n按各任务设置的模式执行，抢课间隔 ${interval} 秒，捡漏间隔 ${pickupInterval} 秒。\n所选退课计划会先执行，全部确认后才开始该账号的选课。升级可能失去旧课。`,
       )
     )
       return;
-    if (!(await act("/desktop/settings", { interval, concurrency }))) return;
+    if (!(await act("/desktop/settings", { interval, pickupInterval }))) return;
     await act("/desktop/start-many", {
       ids,
-      mode,
       interval,
+      pickupInterval,
       ...(time ? { scheduledAt: time + "+08:00" } : {}),
       confirm: true,
     });
@@ -107,7 +117,7 @@ export default function Workspace({
           <div>
             <h2>任务工作台</h2>
             <p>
-              当前并发 {view.running} / {view.settings.concurrency} ·
+              当前并发 {view.running} ·
               所有任务与定时按选课人保存
             </p>
           </div>
@@ -194,20 +204,9 @@ export default function Workspace({
         <div className="work-card task-execution">
           <div className="work-row">
             <label>
-              启动模式
-              <select
-                aria-label="启动模式"
-                value={mode}
-                onChange={(e) => setMode(e.target.value)}
-              >
-                <option value="pickup">捡漏（同课程候选合并）</option>
-                <option value="direct">直接并发抢课</option>
-              </select>
-            </label>
-            <label>
-              间隔（秒）
+              抢课间隔（秒）
               <input
-                aria-label="任务间隔"
+                aria-label="抢课间隔"
                 type="number"
                 min="0.1"
                 max="300"
@@ -217,14 +216,15 @@ export default function Workspace({
               />
             </label>
             <label>
-              并发上限
+              捡漏间隔（秒）
               <input
-                aria-label="并发上限"
+                aria-label="捡漏间隔"
                 type="number"
-                min="1"
-                max="64"
-                value={concurrency}
-                onChange={(e) => setConcurrency(Number(e.target.value))}
+                min="0.1"
+                max="300"
+                step="0.1"
+                value={pickupInterval}
+                onChange={(e) => setPickupInterval(Number(e.target.value))}
               />
             </label>
             <label>
@@ -279,6 +279,16 @@ export default function Workspace({
             >
               删除所选（Delete）
             </button>
+            <button
+              disabled={!tasks.some(task => task.state === "done")}
+              onClick={async () => {
+                const completed = new Set(tasks.filter(task => task.state === "done").map(task => task.id));
+                if (await act("/desktop/clear-successful", allAccounts ? { allAccounts: true } : { accountId: view.currentAccount }))
+                  setChecked(previous => new Set([...previous].filter(id => !completed.has(id))));
+              }}
+            >
+              清除已成功任务
+            </button>
           </div>
           <div
             className="task-list"
@@ -294,6 +304,10 @@ export default function Workspace({
           >
             {tasks.map((task) => (
               <article className={"task " + task.state} key={task.id}>
+                {(task.mode === "pickup" || task.mode === "direct") && <select className="task-mode" aria-label={"任务启动模式 " + task.section.cttId} value={task.mode} disabled={!["paused", "failed"].includes(task.state) || !!task.scheduledAt} onChange={e => void act("/desktop/task-mode", { id: task.id, mode: e.target.value })}>
+                  <option value="pickup">捡漏</option>
+                  <option value="direct">抢课</option>
+                </select>}
                 <label className="inline">
                   <input
                     type="checkbox"
@@ -309,8 +323,10 @@ export default function Workspace({
                 </label>
                 <p>
                   {view.people.find((a) => a.id === task.accountId)?.name} ·{" "}
-                  {labels[task.mode]} · {labels[task.state]} · 已提交{" "}
-                  {task.attempts} 次 · {task.interval} 秒
+                  {labels[task.mode]} · {labels[task.state]} ·{" "}
+                  {task.mode === "pickup"
+                    ? `已检查 ${["watching", "pending"].includes(task.state) ? Math.floor((task.checks ?? 0) / 100) * 100 : (task.checks ?? 0)} 次`
+                    : `已提交 ${task.attempts} 次`} · {task.interval} 秒
                 </p>
                 <p>{task.message}</p>
                 {task.current && (
@@ -385,7 +401,7 @@ export default function Workspace({
         <div className="work-card task-upgrade">
           <h3>多候选升级</h3>
           <p>
-            勾选当前账号的待选班级作为候选，按列表顺序查余量。任一候选有空位后先退旧班级，回读确认后再选入候选；两个操作不能保证同时成功。
+            勾选当前账号的待选班级作为候选，按列表顺序查余量。任一候选有空位后先退旧班级，退课返回成功后直接提交候选；两个操作不能保证同时成功。
           </p>
           <div className="work-row">
             <label>
@@ -413,7 +429,7 @@ export default function Workspace({
                       t.accountId === view.currentAccount &&
                       t.mode !== "drop",
                   )
-                  .map((t) => t.section.cttId);
+                  .flatMap((t) => t.candidates.map(s => s.cttId));
                 if (
                   window.confirm(
                     `保存 ${candidates.length} 个候选的升级计划？启动后可能失去旧班级。`,
@@ -464,6 +480,7 @@ export default function Workspace({
     return (
       <section className="workspace workspace--settings">
         <h2>账号与设置</h2>
+        <VpnPanel view={view} act={act} />
         <WebProxyVerification accounts={view.accounts} act={act} />
         <div className="work-card">
           <h3>管理选课人</h3>
@@ -479,6 +496,7 @@ export default function Workspace({
                   />
                   {a.name} · {a.username} ·{" "}
                   {a.signedIn ? "会话已建立" : "需登录"} ·{" "}
+                  {a.connectionMode === "direct" ? "直连" : "WebProxy"} ·{" "}
                   {a.savedPassword ? "已保存密码" : "未保存密码"}
                 </label>
                 <button
@@ -487,7 +505,6 @@ export default function Workspace({
                     setName(a.name);
                     setUsername(a.username);
                     setPassword("");
-                    setRemember(a.savedPassword);
                   }}
                 >
                   编辑
@@ -509,14 +526,20 @@ export default function Workspace({
             >
               全选账号
             </button>
-            <button
-              disabled={!people.size}
-              onClick={() =>
-                void act("/desktop/login-many", { accountIds: [...people] })
-              }
-            >
-              更新所选账号登录态
-            </button>
+            <div className="login-actions">
+              <button
+                disabled={!people.size}
+                onClick={() =>
+                  void act("/desktop/login-many", { accountIds: [...people], connectionMode })
+                }
+              >
+                更新所选账号登录态
+              </button>
+              <select className="login-connection" aria-label="更新登录态使用的链路" value={connectionMode} onChange={e => setConnectionMode(e.target.value as ConnectionMode)}>
+                <option value="webproxy">WebProxy</option>
+                <option value="direct">直连</option>
+              </select>
+            </div>
           </div>
           <form
             className="work-row"
@@ -527,7 +550,7 @@ export default function Workspace({
                 name,
                 username,
                 password,
-                remember,
+                remember: true,
               });
               setPassword("");
             }}
@@ -542,9 +565,9 @@ export default function Workspace({
               />
             </label>
             <label>
-              学号
+              账号（学号 / 手机号 / 身份证号）
               <input
-                aria-label="选课人学号"
+                aria-label="选课人账号"
                 value={username}
                 onChange={(e) => setUsername(e.target.value)}
                 required
@@ -558,14 +581,6 @@ export default function Workspace({
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
               />
-            </label>
-            <label className="inline">
-              <input
-                type="checkbox"
-                checked={remember}
-                onChange={(e) => setRemember(e.target.checked)}
-              />
-              加密保存，过期自动重登
             </label>
             <button type="submit">{editing ? "保存修改" : "添加选课人"}</button>
             <button
@@ -585,7 +600,7 @@ export default function Workspace({
           <h3>运行与通知</h3>
           <div className="work-row">
             <label>
-              默认间隔（秒）
+              默认抢课间隔（秒）
               <input
                 type="number"
                 min="0.1"
@@ -595,18 +610,19 @@ export default function Workspace({
               />
             </label>
             <label>
-              并发上限
+              捡漏间隔（秒）
               <input
                 type="number"
-                min="1"
-                max="64"
-                value={concurrency}
-                onChange={(e) => setConcurrency(Number(e.target.value))}
+                min="0.1"
+                max="300"
+                step="0.1"
+                value={pickupInterval}
+                onChange={(e) => setPickupInterval(Number(e.target.value))}
               />
             </label>
             <button
               onClick={() =>
-                void act("/desktop/settings", { interval, concurrency })
+                void act("/desktop/settings", { interval, pickupInterval })
               }
             >
               保存运行设置
@@ -770,7 +786,10 @@ export default function Workspace({
           </button>
         </div>
       </div>
-      <div className="logs" role="log">
+      <div className="logs" role="log" ref={logsRef} onScroll={event => {
+        const element = event.currentTarget;
+        followLogs.current = element.scrollHeight - element.scrollTop - element.clientHeight <= 32;
+      }}>
         {view.logs
           .filter((l) => l.message.includes(logFilter))
           .slice(-500)

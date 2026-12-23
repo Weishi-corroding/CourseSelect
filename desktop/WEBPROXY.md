@@ -1,6 +1,6 @@
 # WebProxy 登录与教务请求
 
-`codex/webproxy-login` 分支仅使用 `https://webproxy.dhu.edu.cn` 访问学校认证和教务系统。没有直连 CAS/JW 的降级路径，也不接受旧 `JSESSIONID/newjwgl` 作为登录方式。PushPlus 通知保持其独立服务地址。
+桌面工作台默认使用 `https://webproxy.dhu.edu.cn`，也保留显式选择直连 CAS/JW 的选项。`/api/login`、`/api/desktop/account-save` 和 `/api/desktop/login-many` 接受 `connectionMode: "webproxy" | "direct"`；省略时沿用已有账号设置，新账号默认 WebProxy。账号页通过“更新所选账号登录态”按钮右侧的无边框下拉菜单指定本次批量登录的链路，仅更新所勾选账号。选择保存在账号中，后台请求与自动重登沿用该选择，修改后清除旧会话与待完成验证并要求重新登录，不自动回退。以下记录描述 WebProxy 链路；Python 历史客户端仍使用 WebProxy。PushPlus 通知保持其独立服务地址。
 
 ## 生产服务器出口
 
@@ -22,7 +22,7 @@
 6. 条目 31：`POST /esc-sso/app/enhance/login`，JSON 包含 `authType=webWorkWechatMsgAuth`，`dataField={username,password:"",msgCode,vcode:"",appId,appUrl}`、`redirectUri:""`。动态码放在 `msgCode`，不做 RSA 加密；`appUrl` 沿用增强策略原值。
 7. 条目 32–42：CAS service ticket → 代理后的 WebProxy `/login?cas_login=true` → `/wengine-vpn-token-login` → `/token-login` → 门户。票据和 VPN token 都是本次会话数据，不能重放旧 HAR 的值。
 8. 条目 59：`GET /user/info` 验证门户账号，同时提供公开的 `wrdvpnKey/wrdvpnIV` 路由参数。随后向代理后的 CAS 请求 `service=https://jwgl.dhu.edu.cn/dhu/casLogin`，建立代理内部的教务会话。
-9. 通过代理调用 `POST /dhu/studentui/initstudinfo`，验证 `success=true` 且 `studBasis.basisNo` 等于登录账号，才将账号标记为已登录。
+9. 通过代理调用 `POST /dhu/studentui/initstudinfo`，确认 `success=true` 后建立教务会话。登录支持学号、手机号和身份证号，不要求输入标识与门户账号或 `studBasis.basisNo` 相同；后续课表与教学计划查询使用教务返回的实际学号，重启恢复会话后按需重新读取。
 
 实际教务请求不在原 HAR 中，步骤 8–9 的教务部分来自本次实网验证。`/wengine-vpn/cookie` 是浏览器 JS 使用的代理 Cookie 桥；本次 HTTP 客户端无需模拟它，代理服务端维护上游会话。不能用“是否拿到教务域 JSESSIONID”判断 WebProxy 是否登录成功。
 
@@ -75,7 +75,7 @@ cd desktop
 npx tsx scripts/webproxy-smoke.ts
 ```
 
-模拟包含虚构账号、验证码和课程，覆盖 MFA、发送冷却、过期、错误验证码、门户账号不匹配、后台任务暂停、CSRF、重启、以及既有选退课结果确认逻辑。模拟通过只说明客户端在这些响应下行为正确，不证明真实选课权限。
+模拟包含虚构账号、验证码和课程，覆盖 MFA、发送冷却、过期、错误验证码、门户账号别名、后台任务暂停、CSRF、重启、以及既有选退课结果确认逻辑。模拟通过只说明客户端在这些响应下行为正确，不证明真实选课权限。
 
 ```powershell
 # 项目根目录，保持此进程运行

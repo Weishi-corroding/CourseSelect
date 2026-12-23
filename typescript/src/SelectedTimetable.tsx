@@ -72,9 +72,11 @@ export default function SelectedTimetable({
   termId: number;
 }) {
   const [week, setWeek] = useState(0),
+    [day, setDay] = useState(0),
     [activeKey, setActiveKey] = useState<string>();
   useEffect(() => {
     setWeek(0);
+    setDay(0);
     setActiveKey(undefined);
   }, [termId]);
   const model = useMemo(() => {
@@ -148,20 +150,25 @@ export default function SelectedTimetable({
   }, [week, model.maxWeek]);
   const grid = useMemo(() => {
     const events = model.events.filter(
-      (event) => !week || event.weeks.includes(week),
+      (event) =>
+        (!week || event.weeks.includes(week)) && (!day || event.day === day),
     );
-    const columns = days.map((_, index) =>
-      positionDay(events.filter((event) => event.day === index + 1)),
+    const visibleDays = days
+      .map((label, index) => ({ label, number: index + 1 }))
+      .filter((item) => !day || item.number === day);
+    const columns = visibleDays.map((item) =>
+      positionDay(events.filter((event) => event.day === item.number)),
     );
     return {
       columns,
+      visibleDays,
       count: new Set(events.map((event) => event.courseIndex)).size,
       conflictPairs: columns.reduce(
         (sum, column) => sum + column.conflictPairs,
         0,
       ),
     };
-  }, [model, week]);
+  }, [model, week, day]);
   const active = grid.columns
     .flatMap((column) => column.events)
     .find((event) => event.key === activeKey);
@@ -170,12 +177,19 @@ export default function SelectedTimetable({
   }, [activeKey, active]);
 
   return (
-    <section className="cs-calendar" aria-label="已选课程表视图">
+    <section
+      className="cs-calendar"
+      aria-label="已选课程表视图"
+      onKeyDown={(event) => {
+        if (event.key === "Escape") setActiveKey(undefined);
+      }}
+    >
       <div className="cs-calendar-toolbar">
         <div>
           <strong>{semesterName(termId)}课程表</strong>
-          <span>
-            {week ? `第 ${week} 周` : "全部教学周"} · {grid.count} 门已排课课程
+          <span role="status" aria-live="polite" aria-atomic="true">
+            {week ? `第 ${week} 周` : "全部教学周"}
+            {day ? ` · ${days[day - 1]}` : ""} · {grid.count} 门已排课课程
             {grid.conflictPairs ? ` · ${grid.conflictPairs} 组时间冲突` : ""}
           </span>
         </div>
@@ -194,24 +208,43 @@ export default function SelectedTimetable({
             ))}
           </select>
         </label>
+        <label>
+          查看星期
+          <select
+            aria-label="课表星期"
+            value={day}
+            onChange={(event) => setDay(Number(event.target.value))}
+          >
+            <option value={0}>整周</option>
+            {days.map((label, index) => (
+              <option key={label} value={index + 1}>
+                {label}
+              </option>
+            ))}
+          </select>
+        </label>
       </div>
       <p className="cs-calendar-hint">
-        每节等高，卡片铺满对应课次；重叠卡片可点击或聚焦查看。全部周次下，不同教学周的课程也可能叠放。
+        点击或聚焦卡片查看详情，按 Esc
+        收起。手机上可选择星期查看单日课表，整周视图可左右滚动。全部周次下，不同教学周的课程也可能叠放。
       </p>
       <div
         className="cs-calendar-scroll"
         tabIndex={0}
         role="region"
-        aria-label="可滚动的一周课程表"
+        aria-label={
+          day ? `可滚动的${days[day - 1]}课程表` : "可滚动的一周课程表"
+        }
       >
         <div
-          className="cs-calendar-board"
+          className={`cs-calendar-board${day ? " cs-calendar-single-day" : ""}`}
+          style={{ "--cs-day-count": grid.visibleDays.length } as CSSProperties}
           aria-label={`${semesterName(termId)}已选课程表`}
         >
           <div className="cs-calendar-grid-header">
             <span>节次</span>
-            {days.map((day) => (
-              <span key={day}>{day}</span>
+            {grid.visibleDays.map((item) => (
+              <span key={item.number}>{item.label}</span>
             ))}
           </div>
           <div className="cs-calendar-grid-body">
@@ -223,11 +256,11 @@ export default function SelectedTimetable({
                 </div>
               ))}
             </div>
-            {grid.columns.map((column, day) => (
+            {grid.columns.map((column, columnIndex) => (
               <section
                 className="cs-calendar-day-lane"
-                aria-label={`${days[day]}课程`}
-                key={day}
+                aria-label={`${grid.visibleDays[columnIndex].label}课程`}
+                key={grid.visibleDays[columnIndex].number}
               >
                 {column.events.map((event) => {
                   const width =
@@ -238,7 +271,7 @@ export default function SelectedTimetable({
                     event.lanes === 1
                       ? 0
                       : (event.lane * (100 - width)) / (event.lanes - 1);
-                  const label = `${event.course.courseName}，${days[day]}第${event.start}${event.end === event.start ? "" : `至${event.end}`}节，${event.weekLabel}，${event.course.teacher || "教师未提供"}，${event.classroom || "教室未提供"}`;
+                  const label = `${event.course.courseName}，${days[event.day - 1]}第${event.start}${event.end === event.start ? "" : `至${event.end}`}节，${event.weekLabel}，${event.course.teacher || "教师未提供"}，${event.classroom || "教室未提供"}${event.conflict ? "，与其他课程时间冲突" : ""}`;
                   return (
                     <button
                       key={event.key}
@@ -332,7 +365,11 @@ export default function SelectedTimetable({
       )}
       {!grid.count && (
         <p className="panel-note">
-          {week ? "该教学周暂无已排课课程。" : "该学期暂无可排入课程表的课次。"}
+          {day
+            ? `${days[day - 1]}${week ? `第 ${week} 周` : ""}暂无已排课课程。`
+            : week
+              ? "该教学周暂无已排课课程。"
+              : "该学期暂无可排入课程表的课次。"}
         </p>
       )}
       {!!model.unplaced.length && (

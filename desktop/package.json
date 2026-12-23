@@ -15,8 +15,10 @@
   "dependencies": {
     "react": "^19.2.0",
     "react-dom": "^19.2.0",
+    "socks": "^2.8.11",
     "tough-cookie": "^6.1.0",
-    "tsx": "^4.21.0"
+    "tsx": "^4.21.0",
+    "undici": "^7.30.5"
   },
   "devDependencies": {
     "@playwright/test": "^1.65.1",

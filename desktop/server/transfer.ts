@@ -201,7 +201,7 @@ export function importLegacy(
     if (cookie !== undefined) {
       if (typeof cookie !== "string" || cookie.length > 32000)
         throw new Error("旧 Cookie 格式无效。");
-      // Historical direct JW cookies are not a login method on this branch.
+      // Imported raw cookie strings require a fresh login on the chosen connection.
       account.cookies = new CookieJar().serializeSync()!;
       account.expired = true;
     }

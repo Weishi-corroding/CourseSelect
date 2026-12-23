@@ -1,0 +1,14 @@
+.cs-scheduler { display: grid; gap: 14px; min-width: 0; }
+.cs-scheduler p, .cs-scheduler h3, .cs-scheduler h4 { margin: 0; }
+.cs-scheduler > label, .cs-scheduler-preferences > label { display: grid; gap: 6px; }
+.cs-scheduler-courses, .cs-scheduler-preferences { border: 1px solid var(--border, #cbd5e1); border-radius: 12px; padding: 12px; min-width: 0; }
+.cs-scheduler-courses { max-height: 300px; overflow: auto; display: grid; gap: 10px; }
+.cs-scheduler-courses > label, .cs-scheduler-preferences > label:has(input[type="checkbox"]) { display: flex; align-items: center; gap: 10px; }
+.cs-scheduler input[type="checkbox"] { flex: 0 0 auto; width: 18px; height: 18px; min-height: 18px; accent-color: var(--accent, #2563eb); }
+.cs-scheduler small { display: block; overflow-wrap: anywhere; }
+.cs-scheduler-preferences { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr)); gap: 12px; }
+.cs-scheduler-chosen { display: flex; flex-wrap: wrap; gap: 8px; }
+.cs-scheduler-plan { margin-top: 14px; padding: 16px; border: 1px solid var(--border, #cbd5e1); border-radius: 12px; }
+.cs-scheduler-plan ol { padding-left: 22px; }
+.cs-scheduler-plan li { margin-bottom: 12px; overflow-wrap: anywhere; }
+.cs-scheduler button:focus-visible, .cs-scheduler input:focus-visible { outline: 3px solid #60a5fa; outline-offset: 2px; }

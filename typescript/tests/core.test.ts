@@ -128,19 +128,27 @@ describe('CourseSelect portable core against the stateful Postman contract', () 
     expect((await manager.dispatch<CourseSelectView>('/state')).tasks[0]!.state).toBe('watching');
   });
   it('does not drop a current class when a replacement has no seats', async () => {
-    const { manager } = await environment(); await control('full');
+    const { manager } = await environment(); await manager.dispatch('/selected'); await control('full');
     await expect(manager.dispatch('/upgrade', { currentCttId: '1001', cttId: '1002', confirm: true })).rejects.toMatchObject({ code: 'ACADEMIC_FULL' });
     expect((await control()).calls['/dhu/selectcourse/cancelSC']).toBeUndefined();
   });
-  it('requires explicit confirmation and completes drop/readback before replacement selection', async () => {
-    const { manager } = await environment();
+  it('requires explicit confirmation and submits immediately after an accepted drop', async () => {
+    const { manager, host } = await environment(); await manager.dispatch('/selected');
     await expect(manager.dispatch('/upgrade', { currentCttId: '1001', cttId: '1002' })).rejects.toMatchObject({ code: 'ACADEMIC_INPUT' });
-    const result = await manager.dispatch<CourseSelectView>('/upgrade', { currentCttId: '1001', cttId: '1002', confirm: true });
-    expect(result.accounts[0]!.selected.map(c => c.cttId)).toEqual(['1002']);
-    expect((await control()).calls['/dhu/selectcourse/cancelSC']).toBe(1);
+    const drop = vi.spyOn(AcademicClient.prototype, 'drop'), select = vi.spyOn(AcademicClient.prototype, 'select'), selected = vi.spyOn(AcademicClient.prototype, 'selected'), writes = vi.spyOn(host.storage, 'write');
+    try {
+      const result = await manager.dispatch<CourseSelectView>('/upgrade', { currentCttId: '1001', cttId: '1002', confirm: true });
+      expect(result.accounts[0]!.selected.map(c => c.cttId)).toEqual(['1002']);
+      expect((await control()).calls['/dhu/selectcourse/cancelSC']).toBe(1);
+      expect(selected).toHaveBeenCalledTimes(1);
+      expect(drop.mock.invocationCallOrder[0]).toBeLessThan(select.mock.invocationCallOrder[0]);
+      expect(select.mock.invocationCallOrder[0]).toBeLessThan(selected.mock.invocationCallOrder[0]);
+      expect(drop.mock.invocationCallOrder[0]).toBeLessThan(writes.mock.invocationCallOrder[0]);
+      expect(select.mock.invocationCallOrder[0]).toBeLessThan(writes.mock.invocationCallOrder[0]);
+    } finally { drop.mockRestore(); select.mockRestore(); selected.mockRestore(); writes.mockRestore(); }
   });
   it('never selects a replacement after an uncertain drop', async () => {
-    const { manager } = await environment(); await control('drop-unknown');
+    const { manager } = await environment(); await manager.dispatch('/selected'); await control('drop-unknown');
     await expect(manager.dispatch('/upgrade', { currentCttId: '1001', cttId: '1002', confirm: true })).rejects.toThrow();
     const task = (await manager.dispatch<CourseSelectView>('/state')).tasks.find(t => t.kind === 'upgrade')!;
     await expect(manager.dispatch('/start', { id: task.id, confirm: true })).rejects.toMatchObject({ code: 'ACADEMIC_UNCERTAIN' });
