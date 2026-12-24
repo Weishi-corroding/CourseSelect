@@ -1,6 +1,6 @@
 import { CookieJar, type SerializedCookieJar } from "tough-cookie";
 import { CourseSelectError, isRequestTimeout } from "../../typescript/src/client";
-import { DesktopAcademicClient } from "../../src/courseselect/api/client/student-exams";
+import { DesktopAcademicClient } from "../../src/courseselect/api/client/student-exams.mjs";
 import { CAS, JW, hasWebProxySession } from "../../typescript/src/webproxy";
 import type { DesktopVpn } from "./vpn";
 import { selectionResult, selectionMessage } from "../../typescript/src/parser";

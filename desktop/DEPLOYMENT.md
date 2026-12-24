@@ -36,7 +36,7 @@ CAS 服务环境新增：`XXT_COURSE_ORIGIN=https://course.wishsite.xyz`、`XXT_
 
 CourseSelect 环境：`PORT=4330`、`COURSESELECT_PUBLIC_ORIGIN=https://course.wishsite.xyz`、`COURSESELECT_GATEWAY_KEY`（与 CAS 相同）、`COURSESELECT_DATA_DIR=/var/lib/courseselect`。后端仅监听回环地址；拒绝不匹配的 Host、Origin、网关密钥和身份标头。每个已验证 CAS 用户的账号、密码、Cookie、课程缓存、通知、CSRF 和任务独立存放在 `users/<用户名哈希>/` 下，敏感配置使用该用户专属密钥加密。重启时恢复已有用户运行时。不要上传开发电脑 `.runtime`、账号配置、Cookie、HAR 或日志。
 
-发布目录 `/opt/courseselect/releases/<版本>/` 保留 `desktop/server`、`desktop/shared`、`desktop/dist`、`typescript/src` 和 `src/courseselect/api/client/student-exams.ts` 的相对路径，并包含 `desktop` 与 `typescript` 下的 package 文件。服务器分别安装两个目录的生产依赖。systemd 使用独立 `courseselect` 用户从 `/opt/courseselect/current/desktop` 运行 `node --import tsx server/index.ts`，数据目录与程序目录分离。
+发布目录 `/opt/courseselect/releases/<版本>/` 保留 `desktop/server`、`desktop/shared`、`desktop/dist`、`typescript/src` 和 `src/courseselect/api/client/student-exams.mts` 的相对路径，并包含 `desktop` 与 `typescript` 下的 package 文件。服务器分别安装两个目录的生产依赖。systemd 使用独立 `courseselect` 用户从 `/opt/courseselect/current/desktop` 运行 `node --import tsx server/index.ts`，数据目录与程序目录分离。
 
 验证：`npm run check`、`npx vitest run tests/cas-deployment.test.ts`；CAS 仓库执行新增的 `tests/cas-course.test.ts`。用临时数据检查两个用户隔离、CSRF、身份伪造拦截、登录回跳、一次性票据和退出撤销。生产构建输出到临时发布目录；逐文件及整包 SHA-256 校验后上传。备份旧 CAS 环境、Nginx 配置、旧版本指针及服务器持久数据，先隔离预检，再原子切换两个应用的 current 指针，重启并检查健康；失败恢复旧版本和路由。发布包及 Git 不含环境密钥和真实账户。
 
