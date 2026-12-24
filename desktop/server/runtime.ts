@@ -1798,7 +1798,7 @@ export class DesktopRuntime {
             : "已启动。";
       }
       this.log(
-        `已${scheduledAt ? "定时" : ""}启动 ${tasks.length} 项计划，按任务模式执行，抢课间隔 ${Math.max(interval, this.minimumInterval())} 秒，捡漏间隔 ${Math.max(pickupInterval, this.minimumInterval())} 秒。`,
+        `已${scheduledAt ? "定时" : ""}启动 ${tasks.length} 项计划，按任务模式执行，抢课间隔 ${interval} 秒，捡漏间隔 ${pickupInterval} 秒。`,
       );
       return;
     }

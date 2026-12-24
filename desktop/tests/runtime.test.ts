@@ -914,6 +914,8 @@ describe("desktop parity engine", () => {
     const state = await e.state();
     expect(state.settings).toMatchObject({ interval: 0.1, pickupInterval: 0.1 });
     expect(state.tasks[0]).toMatchObject({ interval: 0.1, nextAt: time + 500 });
+    expect(state.logs.find((entry) => entry.message.startsWith("已启动"))?.message)
+      .toContain("抢课间隔 0.1 秒，捡漏间隔 0.1 秒。");
     time += 499;
     await e.run();
     expect(calls).toHaveBeenCalledTimes(1);
