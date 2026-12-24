@@ -1,5 +1,6 @@
 import { CookieJar, type SerializedCookieJar } from "tough-cookie";
-import { AcademicClient, CourseSelectError, isRequestTimeout } from "../../typescript/src/client";
+import { CourseSelectError, isRequestTimeout } from "../../typescript/src/client";
+import { DesktopAcademicClient } from "../../src/courseselect/api/client/student-exams";
 import { CAS, JW, hasWebProxySession } from "../../typescript/src/webproxy";
 import type { DesktopVpn } from "./vpn";
 import { selectionResult, selectionMessage } from "../../typescript/src/parser";
@@ -25,6 +26,7 @@ import type {
   SelectionTask,
   SavedTimetable,
   SelectedSemesterView,
+  ExamListResult,
 } from "../../typescript/src/types";
 
 import type { Mode, DesktopTask, DesktopView, Log } from "../shared/types";
@@ -87,6 +89,7 @@ export const desktopRoutes = new Set([
   "/selected",
   "/applications",
   "/applications/withdraw",
+  "/exams",
   "/selected/semester",
   "/teaching-plan",
   "/catalog",
@@ -130,9 +133,9 @@ export class DesktopRuntime {
   private state!: State;
   private ready?: Promise<void>;
   private saves: Promise<void> = Promise.resolve();
-  private clients = new Map<string, AcademicClient>();
+  private clients = new Map<string, DesktopAcademicClient>();
   private logins = new Map<string, Promise<void>>();
-  private pendingLogins = new Map<string, AcademicClient>();
+  private pendingLogins = new Map<string, DesktopAcademicClient>();
   private running = new Map<string, Promise<void>>();
   private locks = new Set<string>();
   private networkPushTimes = new Map<string, number>();
@@ -383,7 +386,7 @@ export class DesktopRuntime {
     if (!this.clients.has(account.id))
       this.clients.set(
         account.id,
-        new AcademicClient(this.academicFetch(account), account.cookies, account.connectionMode),
+        new DesktopAcademicClient(this.academicFetch(account), account.cookies, account.connectionMode),
       );
     return this.clients.get(account.id)!;
   }
@@ -439,7 +442,7 @@ export class DesktopRuntime {
     let login = this.logins.get(account.id);
     if (!login) {
       login = (async () => {
-        const client = new AcademicClient(this.academicFetch(account), undefined, account.connectionMode);
+        const client = new DesktopAcademicClient(this.academicFetch(account), undefined, account.connectionMode);
         account.expired = true;
         account.cookies = new CookieJar().serializeSync()!;
         this.clients.delete(account.id);
@@ -474,7 +477,7 @@ export class DesktopRuntime {
   }
   private async read<T>(
     account: Account,
-    operation: (client: AcademicClient) => Promise<T>,
+    operation: (client: DesktopAcademicClient) => Promise<T>,
   ): Promise<T> {
     try {
       return await operation(this.client(account));
@@ -1363,6 +1366,11 @@ export class DesktopRuntime {
       await this.selected(account);
       this.log(`${account.name}：已选课程已刷新。`);
       return;
+    }
+    if (path === "/exams") {
+      const termId = typeof body.termId === "number" ? body.termId : fail("请选择有效的考试学期。");
+      const exams = await this.read(account, client => client.studentExams(termId));
+      return { accountId: account.id, termId, exams } satisfies ExamListResult;
     }
     if (path === "/applications" || path === "/applications/withdraw") {
       const refresh = async () => {

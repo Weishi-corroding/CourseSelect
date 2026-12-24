@@ -7,14 +7,16 @@ import SemesterPicker from './SemesterPicker';
 import SelectedTimetable from './SelectedTimetable';
 import WebProxyVerification from './WebProxyVerification';
 import AppliedCourses from './AppliedCourses';
+import ExamList from './ExamList';
 import SmartScheduler from './SmartScheduler';
 import { downloadCatalog } from './catalog-export';
 import './style.css';
 const empty: CourseSelectView = { accounts: [], currentAccount: '', termId: 89, courses: [], sections: {}, tasks: [], background: false };
 type SelectionFeedback = { text: string; error: boolean };
+const tabs = { selected: '已选课程', catalog: '课程查询', exams: '考试列表', scheduler: '智能排课', tasks: '待选与监控' } as const;
 export interface CourseSelectPanelProps { currentAccountId?: string; request<T>(path: string, body?: Record<string, unknown>): Promise<T>; onError(error: unknown): void; onClearError?(): void; onCatalogChange?(): void; platform?: 'android' | 'desktop'; catalogInfo?: { termId: number; termName: string; recordedAt: string } }
 export default function CourseSelectPanel({ currentAccountId, request, onError, onClearError, onCatalogChange, platform = 'android', catalogInfo }: CourseSelectPanelProps) {
-  const [state, setState] = useState(empty), [tab, setTab] = useState<'selected' | 'catalog' | 'scheduler' | 'tasks'>('catalog');
+  const [state, setState] = useState(empty), [tab, setTab] = useState<keyof typeof tabs>('catalog');
   const [username, setUsername] = useState(''), [password, setPassword] = useState(''), [remember, setRemember] = useState(false);
   const [connectionMode, setConnectionMode] = useState<ConnectionMode>('webproxy');
   const [busy, setBusy] = useState(false), [notice, setNotice] = useState(''), [adding, setAdding] = useState(false);
@@ -183,7 +185,8 @@ export default function CourseSelectPanel({ currentAccountId, request, onError, 
     {!!state.accounts.length && <div className="cs-account"><label>当前选课人<select value={state.currentAccount} onChange={e => void action('/account', { id: e.target.value })} disabled={busy}>{state.accounts.map(a => <option key={a.id} value={a.id}>{a.username}{a.signedIn ? '' : ' · 登录失效'}</option>)}</select></label>
       <button className="link-button" disabled={busy} onClick={() => { if (window.confirm('删除该选课人及其本机监控任务？')) void action('/remove-account', { id: state.currentAccount }); }}>移除账号</button></div>}
     <>
-      <nav className="cs-tabs" aria-label="教务功能">{(['selected', 'catalog', 'scheduler', 'tasks'] as const).map((item, i) => <button key={item} data-tab={item} aria-current={tab === item ? 'page' : undefined} disabled={busy || !account && item !== 'catalog' && item !== 'scheduler'} onClick={() => { setTab(item); if (item === 'selected') void loadSelected(selectedTermId); }}>{['已选课程', '课程查询', '智能排课', '待选与监控'][i]}</button>)}</nav>
+      <nav className="cs-tabs" aria-label="教务功能">{(Object.keys(tabs) as Array<keyof typeof tabs>).filter(item => item !== 'exams' || platform === 'desktop').map(item => <button key={item} data-tab={item} aria-current={tab === item ? 'page' : undefined} disabled={busy || !account && item !== 'catalog' && item !== 'scheduler' && item !== 'exams'} onClick={() => { setTab(item); if (item === 'selected') void loadSelected(selectedTermId); }}>{tabs[item]}</button>)}</nav>
+      {tab === 'exams' && (account ? <ExamList key={account.id} account={account} initialTermId={knownCurrentTerm ?? state.termId} disabled={busy} request={request} /> : <p className="panel-note">请添加并登录教务账号后查询考试。</p>)}
       {tab === 'selected' && account && <><div className="cs-toolbar"><SemesterPicker termId={selectedTermId} disabled={busy} label="已选课程学期" onChange={termId => void loadSelected(termId)}/><button className="secondary" disabled={busy} onClick={() => void loadSelected(selectedTermId, true)}>{busy ? '正在读取…' : '刷新已选课程'}</button></div>
         {selectedTimetable && <div className="cs-timetable"><p>{semesterName(selectedTermId)}课表已保存 · {new Date(selectedTimetable.checkedAt).toLocaleString('zh-CN')}{selection?.cached ? ' · 本地快照' : ''}</p>{!canEditSelection && <p>{canDropSelection ? '退课时会先回查教务记录；换课请先刷新已选课程。' : '课表记录仅供查看；请登录并刷新当前选课学期后退课或换课。'}</p>}{selection?.catalogMatch && <p>教学班编号已确定 {selection.catalogMatch.matched} 门{selection.catalogMatch.ambiguous ? ` · ${selection.catalogMatch.ambiguous} 门匹配不唯一` : ""}{selection.catalogMatch.unmatched ? ` · ${selection.catalogMatch.unmatched} 门尚未匹配` : ""}{selection.catalogMatch.warning ? ` · ${selection.catalogMatch.warning}` : ""}</p>}{selectedTimetable.source !== 'student-table' && account.timetable?.termId === selectedTermId && <><p>{platform === 'android' ? '作业与签到监控使用下方课表周次。' : '设置本学期教学周次。'}</p><div className="cs-toolbar"><label>某一周的周一<input type="date" value={semesterMonday} onChange={e => setSemesterMonday(e.target.value)} disabled={busy}/></label><label>对应教学周<input type="number" min="1" max="30" value={semesterWeek} onChange={e => setSemesterWeek(Number(e.target.value))} disabled={busy}/></label><button className="secondary" disabled={busy || !semesterMonday} onClick={() => void action('/timetable/semester', { accountId: account.id, termId: selectedTermId, anchorMonday: semesterMonday, anchorWeek: semesterWeek }, '课表学期已保存。')}>保存课表学期</button></div></>}</div>}
         {!selectedCourses.length && <p className="panel-note">{selectedTimetable ? '该学期暂无已选课程。' : '点击刷新，从教务系统读取该学期已选课程。'}</p>}

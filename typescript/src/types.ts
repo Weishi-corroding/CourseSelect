@@ -5,6 +5,8 @@ export interface SelectedCourse { courseCode: string; courseName: string; classN
 export interface ApplicationSnapshot { termId: number | null; checkedAt: number; courses: SelectedCourse[]; pendingWithdrawals?: string[] }
 export interface SavedTimetable { termId: number | null; checkedAt: number; anchorMonday: string | null; anchorWeek: number; courses: SelectedCourse[]; source?: 'selection' | 'student-table' }
 export interface SelectedSemesterView { accountId: string; termId: number; timetable: SavedTimetable; cached: boolean; readOnly: boolean; catalogMatch?: { matched: number; ambiguous: number; unmatched: number; warning?: string } }
+export interface StudentExam { date: string; time: string; courseName: string; room: string }
+export interface ExamListResult { accountId: string; termId: number; exams: StudentExam[] }
 export interface LoginChallenge { method: 'workwechat'; expiresAt: number; resendAt: number; sent: boolean }
 export type ConnectionMode = 'direct' | 'webproxy';
 export interface AccountView { id: string; username: string; connectionMode?: ConnectionMode; signedIn: boolean; savedPassword: boolean; selected: SelectedCourse[]; applications?: ApplicationSnapshot; timetable?: SavedTimetable; loginChallenge?: LoginChallenge }

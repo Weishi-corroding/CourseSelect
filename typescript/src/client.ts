@@ -174,9 +174,9 @@ export class AcademicClient {
     if (!this.academicStudentNo) throw new CourseSelectError('ACADEMIC_FORMAT', '教务未返回实际学号，暂时无法查询课表或教学计划。');
     return this.academicStudentNo;
   }
-  private async post(path: string, fields: URLSearchParams, mutation = false, referrerPath?: string) {
+  protected async post(path: string, fields: URLSearchParams, mutation = false, referrerPath?: string, headers?: Record<string, string>) {
     const response = await this.request(JW + path, { method: 'POST', body: fields,
-      headers: { Origin: this.connectionMode === 'direct' ? JW : WEBPROXY, Referer: this.proxy(JW + (referrerPath ?? (path.includes('cancelSC') || path.includes('initSelCourses') ? '/dhu/selectcourse/toSSC' : '/dhu/selectcourse/toSCC'))), 'X-Requested-With': 'XMLHttpRequest' } }, !mutation);
+      headers: { Origin: this.connectionMode === 'direct' ? JW : WEBPROXY, Referer: this.proxy(JW + (referrerPath ?? (path.includes('cancelSC') || path.includes('initSelCourses') ? '/dhu/selectcourse/toSSC' : '/dhu/selectcourse/toSCC'))), 'X-Requested-With': 'XMLHttpRequest', ...headers } }, !mutation);
     if (mutation && [301, 302, 303, 307, 308].includes(response.status)) throw new CourseSelectError('ACADEMIC_UNCERTAIN', '提交后返回跳转，结果尚未确认；请先查询已选课程。');
     const text = await response.text();
     if (/cas\.dhu\.edu\.cn|\/dhu\/casLogin|^\s*(?:<!doctype html|<html)/i.test(text)) throw new CourseSelectError('ACADEMIC_SESSION', '教务登录已过期，请重新登录。');

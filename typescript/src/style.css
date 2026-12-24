@@ -94,6 +94,10 @@
 .course-select button:disabled{cursor:not-allowed}
 .course-select .cs-tabs{max-width:100%;overflow-x:auto;scrollbar-width:thin}
 .course-select .cs-tabs button{flex-shrink:0}
+.cs-exams{width:100%;border-collapse:collapse;table-layout:fixed;font-size:13px;margin-top:12px}
+.cs-exams th,.cs-exams td{padding:10px 8px;border-bottom:1px solid var(--border);text-align:left;vertical-align:top;overflow-wrap:anywhere;white-space:pre-line}
+.cs-exams th{background:var(--fill)}
+.cs-exams th:nth-child(3){width:30%}
 .course-select .cs-list article{min-width:0;overflow-wrap:anywhere}
 .course-select .cs-calendar-single-day{min-width:280px}
 .course-select .cs-calendar-card-content>*{flex-shrink:0}
