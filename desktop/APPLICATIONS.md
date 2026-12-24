@@ -4,7 +4,7 @@
 
 本地 `POST /api/applications`：请求 `{accountId}`，返回现有 CourseSelectView，在账号上新增可选 `applications: {termId, checkedAt, courses, pendingWithdrawals}`。未加载申请字段与空列表分别显示；老缓存兼容。当前已选刷新也同步解析申请，不需要多发相同学校请求。
 
-本地 `POST /api/applications/withdraw`：请求 `{accountId, termId, courseCode, classNo, confirm:true}`，沿用 CAS、同源和 CSRF 校验。先读取当前申请列表，验证学期和班级后调用 `cancelSC`，表单固定 `cancelType=1`；原已录取退课及换课仍固定 `cancelType=2`。用户确认撤销的是申请，按钮位于已申请列表中。成功响应后回查申请列表，移除后才确认完成；未知结果保留独立待确认记录，禁止自动或并发重复提交，不影响已录取退课记录。未确认、学期不符或班级不在申请中返回 400 且不提交。
+本地 `POST /api/applications/withdraw`：请求 `{accountId, termId, courseCode, classNo, confirm:true}`，沿用 CAS、同源和 CSRF 校验。先读取当前申请列表，验证学期和班级后调用 `cancelSC`，表单固定 `cancelType=2`；已录取退课及换课固定 `cancelType=1`，与 AGENTS.md 中的学校页面约定一致。用户确认撤销的是申请，按钮位于已申请列表中。成功响应后回查申请列表，移除后才确认完成；未知结果保留独立待确认记录，禁止自动或并发重复提交，不影响已录取退课记录。未确认、学期不符或班级不在申请中返回 400 且不提交。
 
 申请成功回查与录取成功分别显示；申请记录不会被当作已录取课程写入课程表。验证只使用本地 Postman 模拟数据，不执行真实学校选课或退课。
 

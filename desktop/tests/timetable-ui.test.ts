@@ -44,17 +44,42 @@ async function choose(host: HTMLElement, label: string, value: string) {
   });
 }
 
-it("filters a single day together with teaching weeks and keeps weekday labels correct", async () => {
+it("shows only weekdays and filters them by day and teaching week", async () => {
+  const monday = lesson("周一课程", "周一.1.2节");
+  monday.schedule.push({
+    weeks: "28周",
+    time: "星期天.1节",
+    classroom: "周日教室",
+  });
   const host = await render(
     React.createElement(SelectedTimetable, {
       termId: 89,
       courses: [
-        lesson("周一课程", "周一.1.2节"),
+        monday,
         lesson("周五课程", "周五.3.4节", "1-8周"),
+        lesson("周六课程", "周六.1节", "30周"),
+        lesson("周日课程", "周日.待定"),
       ],
     }),
   );
-  expect(host.querySelectorAll(".cs-calendar-day-lane")).toHaveLength(7);
+  const daySelect = host.querySelector<HTMLSelectElement>(
+    'select[aria-label="课表星期"]',
+  )!;
+  expect(Array.from(daySelect.options, (option) => option.value)).toEqual([
+    "0",
+    "1",
+    "2",
+    "3",
+    "4",
+    "5",
+  ]);
+  expect(host.querySelectorAll(".cs-calendar-day-lane")).toHaveLength(5);
+  expect(host.querySelectorAll(".cs-calendar-card")).toHaveLength(2);
+  expect(host.querySelector('[role="status"]')?.textContent).toContain("2 门");
+  expect(
+    host.querySelector('select[aria-label="课表教学周"] option[value="28"]'),
+  ).toBeNull();
+  expect(host.querySelector(".cs-calendar-unplaced")).toBeNull();
   await choose(host, "课表星期", "5");
   expect(host.querySelectorAll(".cs-calendar-day-lane")).toHaveLength(1);
   expect(
@@ -71,7 +96,7 @@ it("filters a single day together with teaching weeks and keeps weekday labels c
   expect(host.querySelectorAll(".cs-calendar-card")).toHaveLength(0);
   expect(host.textContent).toContain("周五第 9 周暂无已排课课程");
   await choose(host, "课表星期", "0");
-  expect(host.querySelectorAll(".cs-calendar-day-lane")).toHaveLength(7);
+  expect(host.querySelectorAll(".cs-calendar-day-lane")).toHaveLength(5);
   expect(host.querySelectorAll(".cs-calendar-card")).toHaveLength(1);
 });
 

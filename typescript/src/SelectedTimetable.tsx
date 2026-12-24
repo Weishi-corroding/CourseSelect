@@ -20,7 +20,8 @@ interface PositionedLesson extends Lesson {
   layer: number;
   conflict: boolean;
 }
-const days = ["周一", "周二", "周三", "周四", "周五", "周六", "周日"];
+const days = ["周一", "周二", "周三", "周四", "周五"];
+const weekend = /^(?:星期|周)[六日天]/;
 const overlaps = (a: Lesson, b: Lesson) => a.start <= b.end && b.start <= a.end;
 
 function positionDay(events: Lesson[]) {
@@ -97,6 +98,8 @@ export default function SelectedTimetable({
       >();
       for (const schedule of course.schedule) {
         try {
+          if (weekend.test(schedule.time.normalize("NFKC").replace(/\s+/g, "")))
+            continue;
           const periods = teachingPeriods(schedule);
           if (!periods.length) throw new Error("No periods");
           for (const slot of periods) {
@@ -225,16 +228,13 @@ export default function SelectedTimetable({
         </label>
       </div>
       <p className="cs-calendar-hint">
-        点击或聚焦卡片查看详情，按 Esc
-        收起。手机上可选择星期查看单日课表，整周视图可左右滚动。全部周次下，不同教学周的课程也可能叠放。
+        点击或聚焦卡片查看详情，按 Esc 收起。可按教学周或星期筛选课表。
       </p>
       <div
-        className="cs-calendar-scroll"
+        className={`cs-calendar-scroll${grid.count ? "" : " is-empty"}`}
         tabIndex={0}
         role="region"
-        aria-label={
-          day ? `可滚动的${days[day - 1]}课程表` : "可滚动的一周课程表"
-        }
+        aria-label={day ? `${days[day - 1]}课程表` : "工作日课程表"}
       >
         <div
           className={`cs-calendar-board${day ? " cs-calendar-single-day" : ""}`}
@@ -262,6 +262,12 @@ export default function SelectedTimetable({
                 aria-label={`${grid.visibleDays[columnIndex].label}课程`}
                 key={grid.visibleDays[columnIndex].number}
               >
+                <h4 className="cs-calendar-day-heading">
+                  {grid.visibleDays[columnIndex].label}
+                </h4>
+                {!column.events.length && (
+                  <p className="cs-calendar-day-empty">无课</p>
+                )}
                 {column.events.map((event) => {
                   const width =
                     event.lanes === 1
@@ -271,6 +277,7 @@ export default function SelectedTimetable({
                     event.lanes === 1
                       ? 0
                       : (event.lane * (100 - width)) / (event.lanes - 1);
+                  const periodLabel = `第 ${event.start}${event.end === event.start ? "" : `–${event.end}`} 节`;
                   const label = `${event.course.courseName}，${days[event.day - 1]}第${event.start}${event.end === event.start ? "" : `至${event.end}`}节，${event.weekLabel}，${event.course.teacher || "教师未提供"}，${event.classroom || "教室未提供"}${event.conflict ? "，与其他课程时间冲突" : ""}`;
                   return (
                     <button
@@ -293,6 +300,9 @@ export default function SelectedTimetable({
                       }
                     >
                       <span className="cs-calendar-card-content">
+                        <span className="cs-calendar-card-period">
+                          {periodLabel}
+                        </span>
                         {event.conflict && (
                           <span className="cs-calendar-conflict-mark">
                             冲突

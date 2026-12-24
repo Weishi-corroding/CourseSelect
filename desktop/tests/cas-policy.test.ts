@@ -16,7 +16,7 @@ it('requires a loopback policy endpoint for a deployed backend',async()=>{
 it('pauses scheduled work on policy denial or outage, persists the stop, and isolates recreated usernames',async()=>{
   const directory=await mkdtemp(join(tmpdir(),'cas-policy-work-'));
   let allowed=true,fail=false;
-  const authorize=async()=>{if(fail)throw new Error('fixture outage');return allowed;};
+  const authorize=async()=>{if(fail)throw new Error('fixture outage');return { allowed };};
   try{
     let pool=createRuntimePool(directory,true,undefined,authorize);
     let entry=await pool.get('same-name','a'.repeat(64));
@@ -47,7 +47,7 @@ it('checks policy again before outbound login requests instead of trusting a pre
   let allowed=true;
   const wire=vi.spyOn(globalThis,'fetch').mockRejectedValue(new Error('No real network allowed'));
   try{
-    const pool=createRuntimePool(directory,true,undefined,async()=>allowed),entry=await pool.get('fixture','a'.repeat(64));
+    const pool=createRuntimePool(directory,true,undefined,async()=>({ allowed })),entry=await pool.get('fixture','a'.repeat(64));
     expect(await entry.permitted()).toBe(true);allowed=false;
     await expect(entry.runtime.dispatch('/login',{username:'fixture',password:'fixture-only',remember:true})).rejects.toThrow();
     expect(wire).not.toHaveBeenCalled();

@@ -14,6 +14,7 @@ export interface TeachingPlanResult {
 export type Mode = "direct" | "pickup" | "upgrade" | "drop";
 export interface DesktopTask extends SelectionTask {
   checks?: number;
+  lastRoundAt?: number;
   pickupAfter?: string;
   once?: boolean;
   mode: Mode;

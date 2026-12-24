@@ -1,5 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { createDesktopVpn, type DesktopVpn } from '../server/vpn';
+import { createDesktopVpn, createSocksTransport, type DesktopVpn } from '../server/vpn';
+import { SocksClient, SocksClientError } from 'socks';
+import { isRequestTimeout } from '../../typescript/src/client';
 import { DesktopRuntime } from '../server/runtime';
 import type { DesktopView } from '../shared/types';
 import { CAS, JW, WEBPROXY } from '../../typescript/src/webproxy';
@@ -73,6 +75,28 @@ describe('shared desktop VPN', () => {
     const e = fixture(); await e.vpn.login('a', 'fixture', 'secret'); await e.vpn.verify('123456');
     await e.vpn.fetch('https://notification.example/');
     expect(e.direct).toHaveBeenCalledOnce(); expect(e.wire).not.toHaveBeenCalled();
+  });
+  it('keeps the shared tunnel available after a request timeout so the next attempt can use it', async () => {
+    const e = fixture(); await e.vpn.login('a', 'fixture', 'secret'); await e.vpn.verify('123456');
+    e.wire.mockRejectedValueOnce(new DOMException('Timed out', 'TimeoutError'));
+    await expect(e.vpn.fetch(JW + '/dhu/selectcourse/scSubmit', { method: 'POST', body: 'fixture' }))
+      .rejects.toMatchObject({ code: 'ACADEMIC_NETWORK', timedOut: true });
+    expect(e.vpn.view()).toMatchObject({ status: 'connected', routing: true });
+    await e.vpn.fetch(JW + '/dhu/selectcourse/scSubmit', { method: 'POST', body: 'fixture' });
+    expect(e.wire).toHaveBeenCalledTimes(2);
+    expect(e.direct).not.toHaveBeenCalled();
+  });
+  it('recognizes the SOCKS connection deadline as a retryable request timeout', async () => {
+    const connect = vi.spyOn(SocksClient, 'createConnection').mockRejectedValue(new SocksClientError('Proxy connection timed out', {
+      proxy: { host: '127.0.0.1', port: 31080, type: 5 }, command: 'connect', destination: { host: 'jwgl.dhu.edu.cn', port: 443 },
+    }));
+    const transport = createSocksTransport(31080);
+    try {
+      const failure = await transport.fetch(JW + '/dhu/selectcourse/scSubmit', { method: 'POST', body: 'fixture' }).catch(error => error);
+      expect(failure).toBeInstanceOf(Error);
+      expect(isRequestTimeout(failure)).toBe(true);
+      expect(connect).toHaveBeenCalledOnce();
+    } finally { await transport.close(); connect.mockRestore(); }
   });
   it('expires the shared MFA session and cancels the native login', async () => {
     vi.useFakeTimers();

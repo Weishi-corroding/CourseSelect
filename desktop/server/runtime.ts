@@ -1,6 +1,6 @@
 import { CookieJar, type SerializedCookieJar } from "tough-cookie";
-import { AcademicClient, CourseSelectError } from "../../typescript/src/client";
-import { hasWebProxySession } from "../../typescript/src/webproxy";
+import { AcademicClient, CourseSelectError, isRequestTimeout } from "../../typescript/src/client";
+import { CAS, JW, hasWebProxySession } from "../../typescript/src/webproxy";
 import type { DesktopVpn } from "./vpn";
 import { selectionResult, selectionMessage } from "../../typescript/src/parser";
 import { rememberApplications, applicationView, withdrawApplication, type ApplicationDropLedger } from "../../typescript/src/applications";
@@ -135,6 +135,9 @@ export class DesktopRuntime {
   private pendingLogins = new Map<string, AcademicClient>();
   private running = new Map<string, Promise<void>>();
   private locks = new Set<string>();
+  private networkPushTimes = new Map<string, number>();
+  private networkPushJobs = new Set<Promise<void>>();
+  private vpnFailureNotified = false;
   private fetchStop = false;
   private fetchJob?: Promise<void>;
   private progress = { running: false, current: 0, total: 0, message: "" };
@@ -145,10 +148,17 @@ export class DesktopRuntime {
     recordedAt: catalogMeta.recordedAt,
   };
   constructor(
-    private host: Host & { vpn?: DesktopVpn },
+    private host: Host & { vpn?: DesktopVpn; minimumInterval?: () => number },
     private initialCatalog = bundledCatalog(),
   ) {
     this.now = host.now ?? Date.now;
+  }
+  private minimumInterval() {
+    return this.host.minimumInterval?.() ?? 0;
+  }
+  private setRetryTime(task: DesktopTask, nominal: number, roundAt: number) {
+    task.lastRoundAt = roundAt;
+    task.nextAt = Math.max(nominal, roundAt + this.minimumInterval() * 1000);
   }
   private load() {
     return (this.ready ??= (async () => {
@@ -373,9 +383,53 @@ export class DesktopRuntime {
     if (!this.clients.has(account.id))
       this.clients.set(
         account.id,
-        new AcademicClient(this.host.fetch, account.cookies, account.connectionMode),
+        new AcademicClient(this.academicFetch(account), account.cookies, account.connectionMode),
       );
     return this.clients.get(account.id)!;
+  }
+  private academicFetch(account: Account): typeof fetch {
+    return async (input, init) => {
+      const url = new URL(input instanceof Request ? input.url : String(input));
+      const direct = account.connectionMode === "direct" && !this.host.vpn?.view().routing
+        && [CAS, JW].includes(url.origin);
+      try {
+        return await this.host.fetch(input, init);
+      } catch (error) {
+        if (direct) this.directTimeout(account, error, url.hostname);
+        this.checkVpn();
+        throw error;
+      }
+    };
+  }
+  private directTimeout(account: Account, error: unknown, target = "学校认证或教务服务") {
+    if (account.connectionMode === "direct" && !this.host.vpn?.view().routing && isRequestTimeout(error))
+      this.networkPush(`direct:${account.id}`, "直连请求超时",
+        `${account.name}：访问 ${target} 超时，请检查后端网络及学校服务。`);
+  }
+  private checkVpn() {
+    const vpn = this.host.vpn?.view();
+    if (vpn?.status !== "failed" || !vpn.routing) {
+      this.vpnFailureNotified = false;
+      return;
+    }
+    if (!this.vpnFailureNotified) {
+      this.vpnFailureNotified = true;
+      this.networkPush("vpn", "VPN 已断开", "学校 VPN 连接异常，请检查本机 isec2socks 并重新登录 VPN。教务请求不会自动切换到公网。", 0);
+    }
+  }
+  private networkPush(key: string, title: string, content: string, cooldown = 5 * 60_000) {
+    if (!this.state.settings.pushToken) return;
+    const previous = this.networkPushTimes.get(key), now = this.now();
+    if (previous !== undefined && now - previous < cooldown) return;
+    // Reserve before sending so parallel tasks cannot send duplicate alerts.
+    this.networkPushTimes.set(key, now);
+    this.log(`${title}，正在发送 PushPlus 通知。`, "error");
+    const work = this.push(title, content).catch(async () => {
+      this.log("PushPlus 网络告警推送未成功，请检查通知配置及网络。", "error");
+      await this.save();
+    }).catch(() => {});
+    this.networkPushJobs.add(work);
+    void work.then(() => this.networkPushJobs.delete(work));
   }
   private async loginAccount(account: Account, password = account.password) {
     const pending = this.pendingLogins.get(account.id);
@@ -385,13 +439,14 @@ export class DesktopRuntime {
     let login = this.logins.get(account.id);
     if (!login) {
       login = (async () => {
-        const client = new AcademicClient(this.host.fetch, undefined, account.connectionMode);
+        const client = new AcademicClient(this.academicFetch(account), undefined, account.connectionMode);
         account.expired = true;
         account.cookies = new CookieJar().serializeSync()!;
         this.clients.delete(account.id);
         try {
           await client.login(account.username, password!);
         } catch (error) {
+          this.directTimeout(account, error);
           if (error instanceof CourseSelectError && error.code === "ACADEMIC_MFA_REQUIRED") {
             this.pendingLogins.set(account.id, client);
             this.log(`${account.name}：密码已验证，请在账号页完成企业微信验证。`);
@@ -424,6 +479,7 @@ export class DesktopRuntime {
     try {
       return await operation(this.client(account));
     } catch (error) {
+      this.directTimeout(account, error);
       if (
         !(error instanceof CourseSelectError) ||
         error.code !== "ACADEMIC_SESSION"
@@ -568,14 +624,17 @@ export class DesktopRuntime {
   private async notice(task: DesktopTask, title: string) {
     const account = this.account(task.accountId),
       body = `${account.name} · ${task.section.courseName} · ${task.section.teacher} · ${task.section.cttId}\n${task.message}`;
+    await this.resultNotice(task.id + ":" + task.state, title, body);
+  }
+  private async resultNotice(id: string, title: string, body: string, route = "/tasks") {
     await this.host
-      .notify({ id: task.id + ":" + task.state, title, body, route: "/tasks" })
+      .notify({ id, title, body, route })
       .catch(() => {});
     if (this.state.settings.pushToken)
       try {
         await this.push(title, body);
       } catch {
-        this.log("PushPlus 推送未成功，选课结果已保留。", "error");
+        this.log("PushPlus 推送未成功，操作结果已保留。", "error");
         await this.save();
       }
   }
@@ -603,8 +662,10 @@ export class DesktopRuntime {
     task.state = "pending";
     task.attempts++;
     task.message = "正在提交，等待教务确认。";
+    let responseReceived = false;
     try {
       const response = await this.client(account).select(task.section.cttId, captcha);
+      responseReceived = true;
       const result = selectionResult(response);
       if (result === "captcha") {
         task.state = "captcha";
@@ -637,7 +698,13 @@ export class DesktopRuntime {
           task.pickupAfter = task.section.cttId;
       }
     } catch (error) {
-      if (
+      this.directTimeout(account, error);
+      if (!responseReceived && isRequestTimeout(error)) {
+        task.state = task.once || task.stopRequested ? "paused" : "watching";
+        task.message = task.once
+          ? "本次选课请求超时，可再次点击选择课程。"
+          : task.stopRequested ? "选课请求超时，任务已停止。" : "选课请求超时，按原任务模式继续重试。";
+      } else if (
         error instanceof CourseSelectError &&
         error.code === "ACADEMIC_SESSION"
       ) {
@@ -670,7 +737,7 @@ export class DesktopRuntime {
       }
     }
     task.updatedAt = this.now();
-    task.nextAt = this.now() + task.interval * 1000;
+    this.setRetryTime(task, task.updatedAt + task.interval * 1000, task.updatedAt);
     this.log(
       `${account.name} · ${courseLogLabel(task.section)}：${task.message}`,
       task.state === "done"
@@ -689,6 +756,48 @@ export class DesktopRuntime {
             ? "选课需要验证码"
             : "选课结果待确认",
       );
+  }
+  private async dropNow(account: Account, current: SelectedCourse) {
+    const key = `${account.id}:${current.courseCode}:${current.classNo}`;
+    if (this.state.drops[key] === "pending")
+      throw new CourseSelectError("ACADEMIC_UNCERTAIN", "已有退课结果待确认，请先刷新已选课程或到教务系统核对。");
+    this.state.drops[key] = "pending";
+    try {
+      const response = await this.client(account).drop(current.courseCode, current.classNo);
+      const result = selectionResult(response);
+      if (result === "rejected" || result === "captcha") {
+        delete this.state.drops[key];
+        throw new CourseSelectError("ACADEMIC_REJECTED", selectionMessage(response) || "教务拒绝退课，请核对后重试。");
+      }
+      if (result !== "accepted") throw new Error();
+      const enrolled = await this.selected(account);
+      if (enrolled.some(course => same(course, current))) throw new Error();
+      this.state.drops[key] = "done";
+    } catch (error) {
+      this.directTimeout(account, error);
+      const rejected = error instanceof CourseSelectError && error.code === "ACADEMIC_REJECTED";
+      const message = rejected ? error.message : "退课结果未知，已加入任务工作台，请回查已选；不会自动重发。";
+      let task = this.state.tasks.find(task => task.accountId === account.id && task.mode === "drop"
+        && task.current && same(task.current, current) && task.state !== "done" && !this.running.has(task.id));
+      if (!task) {
+        task = this.task(account, { ...current, capacity: 0, enrolled: 0, applied: 0, scope: "", campus: "" }, "drop", current);
+        this.state.tasks.push(task);
+      }
+      task.state = rejected ? "failed" : "uncertain";
+      task.message = message;
+      task.updatedAt = this.now();
+      this.log(`${account.name} · ${courseLogLabel(current)}：${message}`, "error");
+      throw new CourseSelectError(rejected ? "ACADEMIC_REJECTED" : "ACADEMIC_UNCERTAIN", message);
+    }
+    for (const task of this.state.tasks.filter(task => task.accountId === account.id && task.mode === "drop"
+      && task.current && same(task.current, current) && !this.running.has(task.id))) {
+      task.state = "done";
+      task.dropConfirmed = true;
+      task.message = "退课成功，已回读确认。";
+      task.updatedAt = this.now();
+    }
+    this.log(`${account.name} · ${courseLogLabel(current)}：退课成功，已回读确认。`, "success");
+    await this.resultNotice(`drop:${key}:${this.now()}`, "退课完成", `${account.name} · ${courseLogLabel(current)}\n退课成功，已回读确认。`, "/selected");
   }
   private async dropTask(task: DesktopTask, immediate = false) {
     const account = this.account(task.accountId),
@@ -733,7 +842,8 @@ export class DesktopRuntime {
       this.state.drops[key] = "done";
       task.state = task.stopRequested ? "paused" : "watching";
       task.message = immediate ? "教务已接受退课，准备提交目标班级。" : "旧课退课已回读确认。";
-    } catch {
+    } catch (error) {
+      this.directTimeout(account, error);
       task.state = "uncertain";
       task.message = "退课结果未知，已停止后续选课，请回查已选。";
     } finally {
@@ -763,6 +873,7 @@ export class DesktopRuntime {
   private async execute(task: DesktopTask, tickAt: number) {
     const account = this.account(task.accountId);
     let pollStartedAt: number | undefined;
+    let pickupStartedAt: number | undefined;
     try {
       if (account.expired) await this.loginAccount(account);
       if (!active(task)) return;
@@ -797,6 +908,7 @@ export class DesktopRuntime {
           // after a long login or stall instead of firing catch-up requests.
           if (task.mode === "pickup" && pollStartedAt === undefined) {
             const now = this.now();
+            pickupStartedAt = now;
             pollStartedAt = now - tickAt < task.interval * 1000 ? tickAt : now;
           }
           task.checks = (task.checks ?? 0) + 1;
@@ -856,9 +968,11 @@ export class DesktopRuntime {
       );
     } finally {
       task.updatedAt = this.now();
-      task.nextAt = task.failures
-        ? task.updatedAt + Math.max(5, Math.min(60, task.interval * 2 ** Math.min(task.failures, 8))) * 1000
+      const interval = Math.max(task.interval, this.minimumInterval());
+      const nextAt = task.failures
+        ? task.updatedAt + Math.max(5, Math.min(60, interval * 2 ** Math.min(task.failures, 8))) * 1000
         : (pollStartedAt ?? task.updatedAt) + task.interval * 1000;
+      this.setRetryTime(task, nextAt, pickupStartedAt ?? task.updatedAt);
       if (task.state === "done")
         for (const child of this.state.tasks.filter(
           (t) => t.groupedInto === task.id,
@@ -873,6 +987,7 @@ export class DesktopRuntime {
   }
   async tick(tickAt = this.now()) {
     await this.load();
+    this.checkVpn();
     for (const task of this.state.tasks) {
       if (task.scheduledAt && active(task) && task.scheduledAt <= this.now()) {
         if (this.now() - task.scheduledAt > 60000) {
@@ -891,7 +1006,7 @@ export class DesktopRuntime {
         !active(task) ||
         task.groupedInto ||
         task.scheduledAt ||
-        task.nextAt > this.now() ||
+        Math.max(task.nextAt, (task.lastRoundAt ?? -Infinity) + this.minimumInterval() * 1000) > this.now() ||
         this.running.has(task.id)
       )
         continue;
@@ -931,6 +1046,7 @@ export class DesktopRuntime {
   }
   async drain() {
     await Promise.all([...this.running.values()]);
+    await Promise.all([...this.networkPushJobs]);
   }
   async busy() {
     await this.load();
@@ -1258,7 +1374,7 @@ export class DesktopRuntime {
       if (this.progress.running || this.running.size || this.state.tasks.some(t => t.accountId === account.id && (active(t) || t.state === "pending")))
         fail("请先等待请求结束或停止该账号的任务，再退选申请。");
       await withdrawApplication(account, body, this.state.applicationDrops ??= {}, {
-        refresh, save: () => this.save(), submit: (code, classNo) => this.client(account).drop(code, classNo, "1"),
+        refresh, save: () => this.save(), submit: (code, classNo) => this.client(account).withdrawApplication(code, classNo),
       });
       this.log(`${account.name}：退选申请已回查确认。`);
       return;
@@ -1534,44 +1650,22 @@ export class DesktopRuntime {
     }
     if (path === "/drop") {
       if (body.confirm !== true) fail("请确认退课。");
-      const enrolled = await this.selected(account);
+      if (account.expired) await this.loginAccount(account);
+      const matches = (course: SelectedCourse) => course.courseCode === body.courseCode && course.classNo === String(body.classNo);
+      const cached = account.selected.find(matches);
+      const enrolled = cached ? account.selected : await this.selected(account);
       if (
         body.termId !== undefined &&
         Number(body.termId) !== account.timetable?.termId
       )
         fail("选课学期已变化，请刷新已选课程后再操作。");
       const current =
-        enrolled.find(
-          (c) =>
-            c.courseCode === body.courseCode &&
-            c.classNo === String(body.classNo),
-        ) ?? fail("该班级不在已选中。");
-      const task = this.task(
-        account,
-        {
-          ...current,
-          capacity: 0,
-          enrolled: 0,
-          applied: 0,
-          scope: "",
-          campus: "",
-        },
-        "drop",
-        current,
-      );
-      this.state.tasks.push(task);
-      task.state = "watching";
-      await this.save();
-      await this.tick();
-      await this.drain();
-      if ((task as DesktopTask).state !== "done") {
-        if (task.state === "watching") {
-          task.state = "paused";
-          task.message = "退课尚未执行，计划已暂停；请到工作台核对。";
-        }
-        await this.save();
-        throw new CourseSelectError("ACADEMIC_UNCERTAIN", task.message);
-      }
+        enrolled.find(matches) ?? fail("该班级不在已选中。");
+      const key = `drop:${account.id}:${current.courseCode}:${current.classNo}`;
+      if (this.running.has(key)) fail("该班级正在退课，请等待请求完成。");
+      const work = this.dropNow(account, current).finally(() => { this.running.delete(key); });
+      this.running.set(key, work);
+      await work;
       return;
     }
     if (path === "/desktop/task-mode") {
@@ -1704,7 +1798,7 @@ export class DesktopRuntime {
             : "已启动。";
       }
       this.log(
-        `已${scheduledAt ? "定时" : ""}启动 ${tasks.length} 项计划，按任务模式执行，抢课间隔 ${interval} 秒，捡漏间隔 ${pickupInterval} 秒。`,
+        `已${scheduledAt ? "定时" : ""}启动 ${tasks.length} 项计划，按任务模式执行，抢课间隔 ${Math.max(interval, this.minimumInterval())} 秒，捡漏间隔 ${Math.max(pickupInterval, this.minimumInterval())} 秒。`,
       );
       return;
     }

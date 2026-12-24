@@ -14,7 +14,7 @@ describe('portable application account isolation', () => {
     const reads = vi.spyOn(AcademicClient.prototype, 'selected').mockImplementation(async function (this: AcademicClient) {
       return { courses: [], termId: 88, applications: structuredClone(rosters.get(identities.get(this)!)!) };
     });
-    const drops = vi.spyOn(AcademicClient.prototype, 'drop').mockImplementation(async function (this: AcademicClient) {
+    const drops = vi.spyOn(AcademicClient.prototype, 'withdrawApplication').mockImplementation(async function (this: AcademicClient) {
       rosters.set(identities.get(this)!, []);
       return { success: true };
     });
@@ -40,7 +40,7 @@ describe('portable application account isolation', () => {
     await e.manager.dispatch('/applications/withdraw', { accountId: e.first, termId: 88, courseCode: 'C1', classNo: '1', confirm: true });
     expect(e.rosters.get('first')).toEqual([]);
     expect(e.rosters.get('second')).toHaveLength(1);
-    expect(e.drops).toHaveBeenCalledExactlyOnceWith('C1', '1', '1');
+    expect(e.drops).toHaveBeenCalledExactlyOnceWith('C1', '1');
     expect(e.fetcher).not.toHaveBeenCalled();
   });
 

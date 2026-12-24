@@ -121,7 +121,7 @@ createServer(async (req, res) => {
  if (url.pathname === '/dhu/captcha/code') { res.writeHead(200, { 'Content-Type': 'image/png' }); return res.end(Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aL1sAAAAASUVORK5CYII=', 'base64')); }
  if (url.pathname === '/dhu/selectcourse/cancelSC') {
    await write('lastCancel', body);
-   if (body.cancelType === '1') {
+   if (body.cancelType === '2') {
      if (mode === 'application-drop-rejected') return reply(200, { success: false });
      if (mode === 'application-drop-unconfirmed') return reply(200, { success: true });
      if (mode === 'application-drop-unknown') return reply(503, 'unknown', 'text/plain');
@@ -131,8 +131,9 @@ createServer(async (req, res) => {
      if (mode === 'application-drop-lost-response') return reply(503, 'unknown', 'text/plain');
      return reply(200, { success: true });
    }
-   if (body.cancelType !== '2') return reply(422, { success: false });
+   if (body.cancelType !== '1') return reply(422, { success: false });
    if (mode === 'drop-unknown') return reply(503, 'unknown', 'text/plain');
+   if (mode === 'drop-unconfirmed') return reply(200, { success: true });
    const selected = await read('selected', initial()); await write('selected', selected.filter(c => !(c.courseCode === body.courseCode && String(c.classNo) === String(body.classNo)))); return reply(200, { success: true });
  }
  return reply(501, { error: 'Not modeled in this contract fixture' });

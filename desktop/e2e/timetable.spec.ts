@@ -1,6 +1,6 @@
 import { test, expect } from "@playwright/test";
 
-test("single-day timetable fits mobile, filters teaching weeks and supports keyboard dismissal", async ({
+test("weekday timetable fits mobile, filters teaching weeks and supports keyboard dismissal", async ({
   page,
 }, info) => {
   const baseline = await (await page.request.get("/api/state")).json();
@@ -25,6 +25,26 @@ test("single-day timetable fits mobile, filters teaching weeks and supports keyb
       teacher: "测试教师",
       credit: "2",
       schedule: [{ weeks: "1-8周", time: "周五.3.4节", classroom: "测试教室" }],
+    },
+    {
+      courseCode: "LONGCOURSECODEWITHOUTSPACES",
+      courseName: "课程名称较长也需要完整显示的软件工程实践测试课程",
+      classNo: "1",
+      cttId: "3",
+      teacher: "测试教师",
+      credit: "2",
+      schedule: [
+        { weeks: "1-8周", time: "周五.3节", classroom: "长楼名测试教室" },
+      ],
+    },
+    {
+      courseCode: "SAT",
+      courseName: "周末测试课程",
+      classNo: "1",
+      cttId: "4",
+      teacher: "测试教师",
+      credit: "2",
+      schedule: [{ weeks: "1-8周", time: "周六.3节", classroom: "测试教室" }],
     },
   ];
   const timetable = {
@@ -73,21 +93,59 @@ test("single-day timetable fits mobile, filters teaching weeks and supports keyb
   await page.goto("/");
   await page.getByRole("button", { name: "已选课程", exact: true }).click();
   await page.getByRole("button", { name: "课程表", exact: true }).click();
+  const friday = page.getByRole("region", { name: "周五课程", exact: true });
+  const card = friday.getByRole("button", {
+    name: /周五测试课程，周五第3至4节/,
+  });
+  const longCard = friday.getByRole("button", { name: /软件工程实践测试课程/ });
+  const calendar = page.locator(".cs-calendar-scroll");
+  await expect(page.locator(".cs-calendar-day-lane")).toHaveCount(5);
+  await expect(page.getByRole("button", { name: /周末测试课程/ })).toHaveCount(
+    0,
+  );
+  for (const width of [320, 390, 430]) {
+    await page.setViewportSize({ width, height: 844 });
+    await longCard.scrollIntoViewIfNeeded();
+    await expect(longCard).toBeInViewport();
+    const first = (await card.boundingBox())!;
+    const second = (await longCard.boundingBox())!;
+    expect(second.y).toBeGreaterThanOrEqual(first.y + first.height);
+    expect(second.x + second.width).toBeLessThanOrEqual(width);
+    expect(
+      await longCard
+        .locator(".cs-calendar-card-title")
+        .evaluate((element) => element.scrollHeight <= element.clientHeight),
+    ).toBe(true);
+    expect(
+      await longCard
+        .locator(".cs-calendar-card-content")
+        .evaluate((element) => element.scrollHeight <= element.clientHeight),
+    ).toBe(true);
+    expect(
+      await calendar.evaluate(
+        (element) =>
+          element.scrollWidth <= element.clientWidth &&
+          element.scrollHeight <= element.clientHeight,
+      ),
+    ).toBe(true);
+    expect(
+      await page.evaluate(
+        () => document.documentElement.scrollWidth <= innerWidth,
+      ),
+    ).toBe(true);
+  }
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await expect(page.locator(".cs-calendar-grid-header")).toBeVisible();
+  expect(
+    await page.locator(".cs-calendar-grid-header > span").allTextContents(),
+  ).toEqual(["节次", "周一", "周二", "周三", "周四", "周五"]);
+  await page.setViewportSize({ width: 390, height: 844 });
   await page.getByLabel("课表星期", { exact: true }).selectOption("5");
   await expect(page.locator(".cs-calendar-day-lane")).toHaveCount(1);
-  const card = page.getByRole("button", { name: /周五测试课程，周五第3至4节/ });
   await expect(card).toBeVisible();
-  expect((await card.locator(".cs-calendar-card-title").boundingBox())!.height).toBeGreaterThan(12);
   expect(
-    await page
-      .locator(".cs-calendar-scroll")
-      .evaluate((element) => element.scrollWidth <= element.clientWidth),
-  ).toBe(true);
-  expect(
-    await page.evaluate(
-      () => document.documentElement.scrollWidth <= innerWidth,
-    ),
-  ).toBe(true);
+    (await card.locator(".cs-calendar-card-title").boundingBox())!.height,
+  ).toBeGreaterThan(12);
   await card.focus();
   await expect(page.getByLabel("课程卡片详情", { exact: true })).toBeVisible();
   await page.keyboard.press("Escape");

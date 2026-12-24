@@ -1,4 +1,4 @@
-import { AcademicClient, CourseSelectError } from './client';
+import { AcademicClient, CourseSelectError, isRequestTimeout } from './client';
 import { hasWebProxySession } from './webproxy';
 import { selectionResult, selectionMessage } from './parser';
 import { rememberApplications, applicationView, withdrawApplication, type ApplicationDropLedger } from './applications';
@@ -117,8 +117,10 @@ export class CourseSelectManager {
     if (['pending', 'uncertain'].includes(task.state)) throw new CourseSelectError('ACADEMIC_UNCERTAIN', '已有提交结果待确认，先刷新已选课程，不重复发送。');
     if (account.expired) throw new CourseSelectError('ACADEMIC_SESSION', '请先重新登录教务账号。');
     task.state = 'pending'; task.message = '提交已开始，等待教务确认。'; task.attempts++; task.updatedAt = this.now();
+    let responseReceived = false;
     try {
       const response = await this.client(account).select(task.section.cttId, captcha);
+      responseReceived = true;
       const result = selectionResult(response);
       if (result === 'captcha') { task.state = 'captcha'; task.message = '需要图片验证码，请打开选课页输入后确认。'; await this.save(); await this.notify(task, '选课需要验证码'); return; }
       if (result === 'accepted' || result === 'already') {
@@ -129,7 +131,13 @@ export class CourseSelectManager {
         task.state = confirmed || applied ? 'done' : 'uncertain'; task.message = confirmed ? '已选课程回读确认成功。' : applied ? '选课申请已提交，等待录取。' : '教务已接受，但已选及申请列表尚未确认，请手动刷新。';
       } else if (result === 'uncertain') { task.state = 'uncertain'; task.message = '教务返回了无法识别的结果，已停止自动重发；请查询已选课程。'; }
       else { task.state = 'watching'; task.message = selectionMessage(response) || '未能解析教务返回的具体原因。'; task.nextAt = this.now() + task.interval * 1000; }
-    } catch (error) { task.state = 'uncertain'; task.message = '请求结果未确认，已停止自动重发；请查询已选课程。'; }
+    } catch (error) {
+      if (!responseReceived && isRequestTimeout(error)) {
+        task.state = task.once ? 'paused' : 'watching';
+        task.message = task.once ? '本次选课请求超时，可再次点击选择课程。' : '选课请求超时，继续监控并按原间隔重试。';
+        task.nextAt = this.now() + task.interval * 1000;
+      } else { task.state = 'uncertain'; task.message = '请求结果未确认，已停止自动重发；请查询已选课程。'; }
+    }
     await this.save(); if (['done', 'uncertain'].includes(task.state)) await this.notify(task, task.state === 'done' ? account.selected.some(c => c.cttId === task.section.cttId) ? '选课成功' : '选课申请已提交' : '选课结果待确认');
   }
   private async route(path: string, body: Record<string, unknown>) {
@@ -196,7 +204,7 @@ export class CourseSelectManager {
       };
       if (path === '/applications') await refresh();
       else await withdrawApplication(target, body, this.state!.applicationDrops ??= {}, {
-        refresh, save: () => this.save(), submit: (code, classNo) => this.client(target).drop(code, classNo, '1'),
+        refresh, save: () => this.save(), submit: (code, classNo) => this.client(target).withdrawApplication(code, classNo),
       });
       return this.view();
     }

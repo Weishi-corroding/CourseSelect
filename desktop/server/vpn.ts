@@ -1,7 +1,7 @@
 import { connect as connectTls } from 'node:tls';
 import { Agent, fetch as pooledFetch } from 'undici';
-import { SocksClient } from 'socks';
-import { CourseSelectError } from '../../typescript/src/client';
+import { SocksClient, SocksClientError } from 'socks';
+import { CourseSelectError, isRequestTimeout } from '../../typescript/src/client';
 import { CAS, JW, WEBPROXY } from '../../typescript/src/webproxy';
 import type { VpnView } from '../shared/types';
 
@@ -29,11 +29,13 @@ export function createSocksTransport(port: number): Transport {
         destination: { host: options.hostname, port: 443 }, timeout: 15_000,
       }).then(({ socket }) => {
         const tls = connectTls({ socket, servername: options.hostname, rejectUnauthorized: true, ALPNProtocols: ['http/1.1'] });
-        tls.setTimeout(15_000, () => tls.destroy(new Error('VPN TLS connection timeout')));
+        tls.setTimeout(15_000, () => tls.destroy(new CourseSelectError('ACADEMIC_NETWORK', 'VPN TLS 连接超时。', true)));
         const failed = (error: Error) => callback(error, null);
         tls.once('error', failed);
         tls.once('secureConnect', () => { tls.setTimeout(0); tls.removeListener('error', failed); callback(null, tls); });
-      }, error => callback(error instanceof Error ? error : new Error('VPN connection failed'), null));
+      }, error => callback(error instanceof SocksClientError && error.message === 'Proxy connection timed out'
+        ? new CourseSelectError('ACADEMIC_NETWORK', 'VPN SOCKS 连接超时。', true)
+        : error instanceof Error ? error : new Error('VPN connection failed'), null));
     },
   });
   return {
@@ -176,7 +178,8 @@ export function createDesktopVpn(options: Options = {}): DesktopVpn {
       if (state.status !== 'connected') throw new CourseSelectError('ACADEMIC_NETWORK', 'VPN 已断开，请重新登录 VPN 或主动断开后使用原连接方式。');
       transport ??= options.transport?.() ?? createSocksTransport(port);
       try { return await transport.fetch(input, init); }
-      catch {
+      catch (error) {
+        if (isRequestTimeout(error)) throw new CourseSelectError('ACADEMIC_NETWORK', '通过 VPN 的教务请求超时。', true);
         failed('通过 VPN 的教务连接未完成，请检查 VPN 状态后重试。');
         throw new CourseSelectError('ACADEMIC_NETWORK', state.error!);
       }

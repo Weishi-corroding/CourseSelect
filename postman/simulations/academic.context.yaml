@@ -30,5 +30,5 @@ applications:
   contract: desktop/APPLICATIONS.md
   fixture: desktop/tests/applications.ts
   evidence: Local collection 7/7 assertions passed; focused application parsing, withdrawal, duplicate protection, shared runtime and production UI checks passed.
-  semantics: selectedCourses are applications; enrollCourses are enrollments. Application withdrawal uses cancelType=1; enrolled drops retain cancelType=2.
+  semantics: selectedCourses are applications (cancelType=2); enrollCourses are enrollments (cancelType=1), matching AGENTS.md. Local fixture checks do not replace live readback verification.
   providerLimit: All mutations ran against modeled local HTTP; real school enrollment and cancellation were not executed.

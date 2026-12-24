@@ -92,7 +92,7 @@ beforeEach(() => {
     });
 });
 afterEach(() => vi.restoreAllMocks());
-async function env() {
+async function env(minimumInterval?: () => number) {
   const fetch = vi.fn<typeof globalThis.fetch>(async () => {
     throw new Error("Real HTTP forbidden in unit tests");
   });
@@ -106,6 +106,7 @@ async function env() {
     fetch: fetch as typeof globalThis.fetch,
     notify: vi.fn(async () => {}),
     now: () => time,
+    minimumInterval,
   };
   const manager = new DesktopRuntime(host, catalog());
   await manager.dispatch("/login", {
@@ -616,6 +617,76 @@ describe("desktop parity engine", () => {
     expect(drop).not.toHaveBeenCalled();
     expect((await e.state()).tasks).toHaveLength(0);
   });
+  it('sends a one-shot drop before saving or scheduling, confirms it by readback, and creates no task on success', async () => {
+    const e = await env();
+    await e.manager.dispatch('/selected');
+    const writes = vi.spyOn(e.host.storage, 'write'), tick = vi.spyOn(e.manager, 'tick');
+    const selected = vi.mocked(AcademicClient.prototype.selected); selected.mockClear();
+    drop.mockImplementationOnce(async () => {
+      expect((await e.state()).tasks).toHaveLength(0);
+      expect(writes).not.toHaveBeenCalled();
+      roster = [];
+      return { success: true };
+    });
+    await e.manager.dispatch('/drop', { courseCode: 'C0', classNo: '1', termId: 88, confirm: true });
+    expect(drop).toHaveBeenCalledExactlyOnceWith('C0', '1');
+    expect(selected).toHaveBeenCalledOnce();
+    expect(drop.mock.invocationCallOrder[0]).toBeLessThan(selected.mock.invocationCallOrder[0]);
+    expect(selected.mock.invocationCallOrder[0]).toBeLessThan(writes.mock.invocationCallOrder[0]);
+    expect(tick).not.toHaveBeenCalled();
+    expect((await e.state()).tasks).toHaveLength(0);
+    expect((await e.state()).accounts[0].selected).toHaveLength(0);
+    expect(e.host.notify).toHaveBeenCalledWith(expect.objectContaining({ title: '退课完成', route: '/selected' }));
+  });
+  it.each(['rejected', 'unknown', 'unconfirmed', 'confirmation-timeout'] as const)('adds a fallback task only after a one-shot drop is %s', async outcome => {
+    const e = await env(); await e.manager.dispatch('/selected');
+    if (outcome === 'confirmation-timeout')
+      vi.mocked(AcademicClient.prototype.selected).mockRejectedValueOnce(new DOMException('Timed out', 'TimeoutError'));
+    drop.mockImplementationOnce(async () => {
+      expect((await e.state()).tasks).toHaveLength(0);
+      return outcome === 'rejected' ? { success: false } : outcome === 'unknown' ? {} : { success: true };
+    });
+    await expect(e.manager.dispatch('/drop', { courseCode: 'C0', classNo: '1', confirm: true }))
+      .rejects.toMatchObject({ code: outcome === 'rejected' ? 'ACADEMIC_REJECTED' : 'ACADEMIC_UNCERTAIN' });
+    expect((await e.state()).tasks).toHaveLength(1);
+    expect((await e.state()).tasks[0]).toMatchObject({ mode: 'drop', state: outcome === 'rejected' ? 'failed' : 'uncertain', current: { courseCode: 'C0', classNo: '1' } });
+    expect(e.host.notify).not.toHaveBeenCalledWith(expect.objectContaining({ title: '退课完成' }));
+    await e.run(); expect(drop).toHaveBeenCalledOnce();
+    if (outcome !== 'rejected') {
+      await expect(e.manager.dispatch('/drop', { courseCode: 'C0', classNo: '1', confirm: true }))
+        .rejects.toMatchObject({ code: 'ACADEMIC_UNCERTAIN' });
+      expect((await e.state()).tasks).toHaveLength(1);
+      expect(drop).toHaveBeenCalledOnce();
+    }
+  });
+  it('blocks concurrent one-shot drops without creating a pending task', async () => {
+    const e = await env(); await e.manager.dispatch('/selected');
+    let release!: () => void;
+    drop.mockImplementationOnce(async () => {
+      await new Promise<void>(resolve => { release = resolve; });
+      roster = []; return { success: true };
+    });
+    const body = { courseCode: 'C0', classNo: '1', confirm: true };
+    const pending = e.manager.dispatch('/drop', body);
+    await vi.waitFor(() => expect(release).toBeTypeOf('function'));
+    try {
+      expect((await e.state()).tasks).toHaveLength(0);
+      expect(await e.manager.busy()).toBe(true);
+      await expect(e.manager.dispatch('/drop', body)).rejects.toThrow('正在退课');
+      expect(drop).toHaveBeenCalledOnce();
+    } finally { release(); await pending; }
+    expect((await e.state()).tasks).toHaveLength(0);
+  });
+  it('reuses the failed fallback task when a manual retry succeeds', async () => {
+    const e = await env(); await e.manager.dispatch('/selected');
+    drop.mockResolvedValueOnce({ success: false });
+    const body = { courseCode: 'C0', classNo: '1', confirm: true };
+    await expect(e.manager.dispatch('/drop', body)).rejects.toMatchObject({ code: 'ACADEMIC_REJECTED' });
+    const task = (await e.state()).tasks[0];
+    await e.manager.dispatch('/drop', body);
+    expect((await e.state()).tasks).toHaveLength(1);
+    expect((await e.state()).tasks[0]).toMatchObject({ id: task.id, state: 'done', dropConfirmed: true });
+  });
   it("keeps an unconfirmed one-shot drop visible instead of reporting false success", async () => {
     const e = await env();
     drop.mockRejectedValueOnce(new Error("unknown"));
@@ -627,6 +698,9 @@ describe("desktop parity engine", () => {
       }),
     ).rejects.toMatchObject({ code: "ACADEMIC_UNCERTAIN" });
     expect((await e.state()).tasks[0].state).toBe("uncertain");
+    const restarted = new DesktopRuntime(e.host, catalog());
+    await restarted.tick(); await restarted.drain();
+    expect(drop).toHaveBeenCalledOnce();
   });
   it("automatically relogs after a recognized expired-login response, while retaining unknown-write protection", async () => {
     const e = await env(),
@@ -641,6 +715,68 @@ describe("desktop parity engine", () => {
     time += 500;
     await e.run();
     expect((await e.state()).tasks[0].state).toBe("done");
+  });
+  it.each(['direct', 'pickup'])('continues %s submissions at the configured interval after a timeout', async mode => {
+    const e = await env(), task = await e.plan();
+    select.mockRejectedValueOnce(new CourseSelectError('ACADEMIC_NETWORK', '请求超时', true));
+    await e.start([task.id], { mode, interval: 0.5, pickupInterval: 0.5 });
+    await e.run();
+    expect((await e.state()).tasks[0]).toMatchObject({ state: 'watching', attempts: 1 });
+    expect((await e.state()).tasks[0].message).toContain('超时');
+    time += 499; await e.run();
+    expect(select).toHaveBeenCalledTimes(1);
+    time += 1; await e.run();
+    expect(select).toHaveBeenCalledTimes(2);
+    expect((await e.state()).tasks[0].state).toBe('done');
+  });
+  it('keeps an explicit stop while a submission times out', async () => {
+    const e = await env(), task = await e.plan();
+    let release!: () => void;
+    select.mockImplementationOnce(async () => {
+      await new Promise<void>(resolve => { release = resolve; });
+      throw new DOMException('Timed out', 'TimeoutError');
+    });
+    await e.start([task.id], { mode: 'direct' });
+    await e.manager.tick();
+    await vi.waitFor(() => expect(release).toBeTypeOf('function'));
+    await e.manager.dispatch('/stop-all');
+    release(); await e.manager.drain();
+    expect((await e.state()).tasks[0].state).toBe('paused');
+    time += 60_000; await e.run();
+    expect(select).toHaveBeenCalledTimes(1);
+  });
+  it('retries a timed-out upgrade selection without dropping the old course again', async () => {
+    const e = await env();
+    await e.manager.dispatch('/selected');
+    await e.manager.dispatch('/desktop/upgrade-plan', { currentCttId: '901', cttIds: ['101'], confirm: true });
+    const task = (await e.state()).tasks[0];
+    select.mockRejectedValueOnce(new DOMException('Timed out', 'TimeoutError'));
+    await e.start([task.id]); await e.run();
+    expect((await e.state()).tasks[0]).toMatchObject({ state: 'watching', dropConfirmed: true });
+    time += 1000; await e.run();
+    expect(drop).toHaveBeenCalledTimes(1);
+    expect(select).toHaveBeenCalledTimes(2);
+    expect((await e.state()).tasks[0].state).toBe('done');
+  });
+  it('allows another manual one-shot submission after a timeout without starting a monitor', async () => {
+    const e = await env();
+    select.mockRejectedValueOnce(new DOMException('Timed out', 'TimeoutError'));
+    await e.manager.dispatch('/select', { cttId: '101', termId: 89, confirm: true });
+    expect((await e.state()).tasks[0]).toMatchObject({ state: 'paused', once: true });
+    time += 60_000; await e.run();
+    expect(select).toHaveBeenCalledTimes(1);
+    await e.manager.dispatch('/select', { cttId: '101', termId: 89, confirm: true });
+    expect(select).toHaveBeenCalledTimes(2);
+    expect((await e.state()).tasks).toHaveLength(1);
+    expect((await e.state()).tasks[0].state).toBe('done');
+  });
+  it('retains a pending result when confirmation times out after the submission was accepted', async () => {
+    const e = await env(), task = await e.plan();
+    vi.mocked(AcademicClient.prototype.selected).mockRejectedValueOnce(new DOMException('Timed out', 'TimeoutError'));
+    await e.start([task.id], { mode: 'direct' }); await e.run();
+    expect((await e.state()).tasks[0].state).toBe('uncertain');
+    time += 60_000; await e.run();
+    expect(select).toHaveBeenCalledTimes(1);
   });
   it("requires explicit manual reconciliation before retrying an unconfirmed failed attempt", async () => {
     const e = await env(),
@@ -764,6 +900,26 @@ describe("desktop parity engine", () => {
     time += 1;
     await e.run();
     expect(select).toHaveBeenCalledTimes(2);
+  });
+  it.each(["direct", "pickup"] as const)("enforces the server minimum for %s without changing saved intervals", async (mode) => {
+    select.mockResolvedValue({ success: false, msg: "Full" });
+    available.mockResolvedValue([{ cttId: 101, maxCnt: 30, enrollCnt: 30 }]);
+    const e = await env(() => 0.5);
+    const task = await e.plan();
+    await e.manager.dispatch("/desktop/settings", { interval: 0.1, pickupInterval: 0.1 });
+    await e.start([task.id], { mode });
+    const calls = mode === "direct" ? select : available;
+    await e.run();
+    expect(calls).toHaveBeenCalledTimes(1);
+    const state = await e.state();
+    expect(state.settings).toMatchObject({ interval: 0.1, pickupInterval: 0.1 });
+    expect(state.tasks[0]).toMatchObject({ interval: 0.1, nextAt: time + 500 });
+    time += 499;
+    await e.run();
+    expect(calls).toHaveBeenCalledTimes(1);
+    time += 1;
+    await e.run();
+    expect(calls).toHaveBeenCalledTimes(2);
   });
   it("starts all eligible direct workers without applying a legacy concurrency cap", async () => {
     const e = await env();

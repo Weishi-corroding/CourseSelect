@@ -10,7 +10,18 @@ import type { LoginChallenge, ConnectionMode } from './types';
 import { CAS, JW, WEBPROXY, supportedUrl, webproxyUrl } from './webproxy';
 
 const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Safari/537.36';
-export class CourseSelectError extends Error { constructor(public code: string, message: string) { super(message); } }
+export class CourseSelectError extends Error { constructor(public code: string, message: string, readonly timedOut = false) { super(message); } }
+export function isRequestTimeout(error: unknown): boolean {
+  const seen = new Set<unknown>();
+  while (error && typeof error === 'object' && !seen.has(error)) {
+    seen.add(error);
+    const value = error as { name?: string; code?: string; timedOut?: boolean; cause?: unknown };
+    if (value.timedOut === true || value.name === 'TimeoutError' || value.name === 'AbortError'
+      || ['ETIMEDOUT', 'UND_ERR_CONNECT_TIMEOUT', 'UND_ERR_HEADERS_TIMEOUT', 'UND_ERR_BODY_TIMEOUT'].includes(value.code ?? '')) return true;
+    error = value.cause;
+  }
+  return false;
+}
 export function officialUrl(value: string) {
   try { return supportedUrl(value).href; }
   catch { throw new CourseSelectError('ACADEMIC_REDIRECT', '教务系统返回了不支持的跳转。'); }
@@ -59,12 +70,12 @@ export class AcademicClient {
         const cause = error instanceof Error ? (error as Error & { cause?: { code?: string } }).cause : undefined;
         const reasons: Record<string, string> = { ECONNRESET: '连接被重置', ECONNREFUSED: '连接被拒绝', ENOTFOUND: '域名解析失败', EAI_AGAIN: '域名解析暂时失败', ETIMEDOUT: '连接超时', UND_ERR_CONNECT_TIMEOUT: '连接超时' };
         const code = cause?.code;
-        const timeout = error instanceof Error && ['TimeoutError', 'AbortError'].includes(error.name);
+        const timeout = isRequestTimeout(error);
         if (error instanceof TypeError || timeout || code && reasons[code]) {
           const host = new URL(url).hostname;
           const target = this.connectionMode === 'webproxy' ? 'WebProxy' : host === new URL(JW).hostname ? '直连教务' : '直连统一认证';
           const reason = timeout ? '请求超时' : code && reasons[code] || '网络请求失败';
-          throw new CourseSelectError('ACADEMIC_NETWORK', `${target}${reason}（${host}${code && reasons[code] ? '，' + code : ''}），请检查当前网络、VPN或代理。`);
+          throw new CourseSelectError('ACADEMIC_NETWORK', `${target}${reason}（${host}${code && reasons[code] ? '，' + code : ''}），请检查当前网络、VPN或代理。`, timeout);
         }
         throw error;
       }
@@ -222,6 +233,9 @@ export class AcademicClient {
   }
   access(courseCode: string) { return this.post('/dhu/selectcourse/accessJudge', new URLSearchParams({ courseCode })); }
   select(cttId: string, captcha = '') { return this.post('/dhu/selectcourse/scSubmit', new URLSearchParams({ cttId, needMaterial: 'false', ...(captcha ? { capCode: captcha } : {}) }), true); }
-  drop(courseCode: string, classNo: string, cancelType: '1' | '2' = '2') { return this.post('/dhu/selectcourse/cancelSC', new URLSearchParams({ courseCode, classNo, cancelType }), true); }
+  // Match the school's two tables: enrollCourses=1, selectedCourses=2.
+  drop(courseCode: string, classNo: string) { return this.cancel(courseCode, classNo, '1'); }
+  withdrawApplication(courseCode: string, classNo: string) { return this.cancel(courseCode, classNo, '2'); }
+  private cancel(courseCode: string, classNo: string, cancelType: '1' | '2') { return this.post('/dhu/selectcourse/cancelSC', new URLSearchParams({ courseCode, classNo, cancelType }), true); }
   async captcha() { return (await this.request(JW + '/dhu/captcha/code?_=' + Date.now())).arrayBuffer(); }
 }

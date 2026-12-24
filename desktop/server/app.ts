@@ -67,7 +67,8 @@ export async function createBackend(options: ServiceOptions) {
   }
   const authorize = policyUrl ? async (id:string) => {
     const response = await fetch(policyUrl+'/'+id,{headers:{'x-course-gateway':options.gatewayKey!},redirect:'error',signal:AbortSignal.timeout(3000)});
-    return response.ok && (await response.json()).allowed === true;
+    const access = response.ok ? await response.json() : null;
+    return { allowed: access?.allowed === true, admin: access?.admin === true };
   } : undefined;
   const pool = createRuntimePool(directory, !!publicOrigin, options.runtime, authorize);
   await pool.initialize();

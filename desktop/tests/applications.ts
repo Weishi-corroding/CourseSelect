@@ -60,9 +60,9 @@ async function main() {
       await region.getByRole('button', { name: '退选申请 虚构申请课程', exact: true }).click();
       assert.equal((await response).status(), 200);
       await region.getByText('当前暂无已申请课程。', { exact: true }).waitFor();
-      assert.equal((await control()).lastCancel.cancelType, '1');
+      assert.equal((await control()).lastCancel.cancelType, '2');
       const account = (await e.state()).accounts[0]; assert.deepEqual(account.selected.map((c: any) => c.cttId), ['1001']);
-      console.log('Production UI verified: applications below selected list/table, withdrawal removes application only (cancelType=1).');
+      console.log('Production UI verified: applications below selected list/table, withdrawal removes application only (cancelType=2).');
     } finally { await browser.close(); await e.close(); }
     return;
   }
@@ -76,9 +76,9 @@ async function main() {
     const bin = process.platform === 'win32' ? 'postman.exe' : 'postman';
     const run = await promisify(execFile)(bin, ['collection', 'run', resolve('../postman/collections/applications'), '--env-var', 'base=' + e.base], { timeout: 45000 });
     console.log(run.stdout.trim());
-    assert.deepEqual((await control()).lastCancel, { courseCode: 'C002', classNo: '3', cancelType: '1' });
+    assert.deepEqual((await control()).lastCancel, { courseCode: 'C002', classNo: '3', cancelType: '2' });
     assert.equal((await e.post('/drop', { termId: 88, courseCode: 'C001', classNo: '1', confirm: true })).status, 200);
-    assert.equal((await control()).lastCancel.cancelType, '2');
+    assert.equal((await control()).lastCancel.cancelType, '1');
   } finally { await e.close(); }
   for (const mode of ['application-drop-rejected', 'application-drop-unknown', 'application-drop-unconfirmed', 'application-drop-lost-response', 'application-drop-slow']) {
     const e = await fixture(mode);
@@ -102,7 +102,7 @@ async function main() {
       const account = (await e.state()).accounts[0];
       assert.deepEqual(account.selected.map((c: any) => c.cttId), ['1001']);
       assert.equal(account.applications.courses.length, ['application-drop-slow', 'application-drop-lost-response'].includes(mode) ? 0 : 1);
-      assert.equal((await control()).lastCancel.cancelType, '1');
+      assert.equal((await control()).lastCancel.cancelType, '2');
     } finally { await e.close(); }
   }
   for (const mode of ['applications-missing', 'enrollment-empty', 'application-submit']) {
@@ -132,7 +132,7 @@ async function main() {
   const mobile = await manager.dispatch<any>('/applications'); assert.equal(mobile.accounts[0].applications.courses.length, 1);
   const after = await manager.dispatch<any>('/applications/withdraw', withdrawal);
   assert.equal(after.accounts[0].applications.courses.length, 0); assert.equal(after.accounts[0].selected.length, 1);
-  assert.equal((await control()).lastCancel.cancelType, '1');
-  console.log('Application checks passed: separate lists, empty/missing data, application vs enrollment confirmation, both runtimes, type-1 withdrawal/type-2 enrolled drop, no duplicate replay.');
+  assert.equal((await control()).lastCancel.cancelType, '2');
+  console.log('Application checks passed: separate lists, empty/missing data, application vs enrollment confirmation, both runtimes, type-2 withdrawal/type-1 enrolled drop, no duplicate replay.');
 }
 void main().catch(error => { console.error(error); process.exitCode = 1; });
