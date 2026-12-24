@@ -105,27 +105,34 @@ test("weekday timetable fits mobile, filters teaching weeks and supports keyboar
   );
   for (const width of [320, 390, 430]) {
     await page.setViewportSize({ width, height: 844 });
+    await expect(page.locator(".cs-calendar-grid-header")).toBeVisible();
+    await expect(page.locator(".cs-calendar-time-axis")).toBeVisible();
+    expect(
+      await page.locator(".cs-calendar-grid-header > span").allTextContents(),
+    ).toEqual(["节次", "周一", "周二", "周三", "周四", "周五"]);
+    const lanes = await page
+      .locator(".cs-calendar-day-lane")
+      .evaluateAll((elements) =>
+        elements.map((element) => {
+          const rect = element.getBoundingClientRect();
+          return { x: rect.x, y: rect.y, width: rect.width, height: rect.height };
+        }),
+      );
+    expect(lanes).toHaveLength(5);
+    for (let i = 1; i < lanes.length; i++) {
+      expect(lanes[i].x).toBeGreaterThan(lanes[i - 1].x);
+      expect(Math.abs(lanes[i].y - lanes[0].y)).toBeLessThanOrEqual(1);
+    }
     await longCard.scrollIntoViewIfNeeded();
     await expect(longCard).toBeInViewport();
     const first = (await card.boundingBox())!;
     const second = (await longCard.boundingBox())!;
-    expect(second.y).toBeGreaterThanOrEqual(first.y + first.height);
+    expect(Math.abs(second.y - first.y)).toBeLessThanOrEqual(1);
+    expect(first.height).toBeGreaterThan(second.height);
     expect(second.x + second.width).toBeLessThanOrEqual(width);
     expect(
-      await longCard
-        .locator(".cs-calendar-card-title")
-        .evaluate((element) => element.scrollHeight <= element.clientHeight),
-    ).toBe(true);
-    expect(
-      await longCard
-        .locator(".cs-calendar-card-content")
-        .evaluate((element) => element.scrollHeight <= element.clientHeight),
-    ).toBe(true);
-    expect(
       await calendar.evaluate(
-        (element) =>
-          element.scrollWidth <= element.clientWidth &&
-          element.scrollHeight <= element.clientHeight,
+        (element) => element.scrollWidth <= element.clientWidth,
       ),
     ).toBe(true);
     expect(
@@ -133,6 +140,12 @@ test("weekday timetable fits mobile, filters teaching weeks and supports keyboar
         () => document.documentElement.scrollWidth <= innerWidth,
       ),
     ).toBe(true);
+    if (width === 390) {
+      await page.screenshot({
+        path: info.outputPath("timetable-week-mobile.png"),
+        animations: "disabled",
+      });
+    }
   }
   await page.setViewportSize({ width: 1280, height: 900 });
   await expect(page.locator(".cs-calendar-grid-header")).toBeVisible();

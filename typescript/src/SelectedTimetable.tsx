@@ -262,12 +262,6 @@ export default function SelectedTimetable({
                 aria-label={`${grid.visibleDays[columnIndex].label}课程`}
                 key={grid.visibleDays[columnIndex].number}
               >
-                <h4 className="cs-calendar-day-heading">
-                  {grid.visibleDays[columnIndex].label}
-                </h4>
-                {!column.events.length && (
-                  <p className="cs-calendar-day-empty">无课</p>
-                )}
                 {column.events.map((event) => {
                   const width =
                     event.lanes === 1
@@ -277,7 +271,6 @@ export default function SelectedTimetable({
                     event.lanes === 1
                       ? 0
                       : (event.lane * (100 - width)) / (event.lanes - 1);
-                  const periodLabel = `第 ${event.start}${event.end === event.start ? "" : `–${event.end}`} 节`;
                   const label = `${event.course.courseName}，${days[event.day - 1]}第${event.start}${event.end === event.start ? "" : `至${event.end}`}节，${event.weekLabel}，${event.course.teacher || "教师未提供"}，${event.classroom || "教室未提供"}${event.conflict ? "，与其他课程时间冲突" : ""}`;
                   return (
                     <button
@@ -300,9 +293,6 @@ export default function SelectedTimetable({
                       }
                     >
                       <span className="cs-calendar-card-content">
-                        <span className="cs-calendar-card-period">
-                          {periodLabel}
-                        </span>
                         {event.conflict && (
                           <span className="cs-calendar-conflict-mark">
                             冲突
