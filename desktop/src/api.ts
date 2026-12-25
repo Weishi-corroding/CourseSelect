@@ -23,7 +23,7 @@ export function createApiClient(
         credentials: "same-origin",
       });
       await checkLogin(response);
-      if (!response.ok) throw new Error("无法连接 CourseSelect 后端。");
+      if (!response.ok) throw new Error("无法连接 Cadence 后端。");
       const value = await response.json();
       csrf = value.csrf;
       cursor = value.noticeCursor;
@@ -110,7 +110,7 @@ export function createApiClient(
     const filename =
       /filename="([\w.-]+)"/.exec(
         response.headers.get("content-disposition") ?? "",
-      )?.[1] ?? "courseselect-download";
+      )?.[1] ?? "cadence-download";
     const url = URL.createObjectURL(blob),
       link = document.createElement("a");
     link.href = url;

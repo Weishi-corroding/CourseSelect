@@ -65,7 +65,7 @@ try {
     gatewayKey: process.env.COURSESELECT_GATEWAY_KEY,
     policyUrl: process.env.COURSESELECT_CAS_POLICY_URL,
   });
-  console.log(`CourseSelect 前后端已启动：${await service.listen()}`);
+  console.log(`Cadence 前后端已启动：${await service.listen()}`);
   process.on("SIGINT", () => void shutdown());
   process.on("SIGTERM", () => void shutdown());
 } catch (error) {

@@ -212,7 +212,7 @@ function App() {
             <i />
           </span>
           <div>
-            <strong>CourseSelect</strong>
+            <strong>Cadence</strong>
             <small>ACADEMIC WORKSPACE</small>
           </div>
         </div>
@@ -388,7 +388,7 @@ function App() {
           )}
           <footer className="app-footer">
             <span>
-              CourseSelect <span className="footer-divider">/</span>{" "}
+              Cadence <span className="footer-divider">/</span>{" "}
               专注每一次选择
             </span>
             <span>任务由后端持续运行 · 香港时间</span>

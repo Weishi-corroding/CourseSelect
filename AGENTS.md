@@ -1,7 +1,8 @@
-# Repository guidance
+# Repository guidance (Cadence)
 
 ## Architecture & branching
 
+- Project brand name: **Cadence** (repository/systemd/env identifiers retain `courseselect` / `COURSESELECT_*` for production compatibility).
 - All active development happens on `main`.
 - The application is Node.js / TypeScript only (`desktop/` for the React workbench and HTTP backend, `typescript/` for the shared DHU academic client, parser, timetable, and scheduler core). The legacy Python desktop client has been removed.
 
