@@ -1,6 +1,6 @@
 import { CookieJar, type SerializedCookieJar } from "tough-cookie";
 import { CourseSelectError, isRequestTimeout } from "../../typescript/src/client";
-import { DesktopAcademicClient } from "../../src/courseselect/api/client/student-exams.mjs";
+import { DesktopAcademicClient } from "./student-exams";
 import { CAS, JW, hasWebProxySession } from "../../typescript/src/webproxy";
 import type { DesktopVpn } from "./vpn";
 import { selectionResult, selectionMessage } from "../../typescript/src/parser";
@@ -29,7 +29,7 @@ import type {
   ExamListResult,
 } from "../../typescript/src/types";
 
-import type { Mode, DesktopTask, DesktopView, Log } from "../shared/types";
+import type { Mode, DesktopTask, DesktopView, Log, RuntimeFeatureFlags } from "../shared/types";
 export type { Mode, DesktopTask, DesktopView, Log } from "../shared/types";
 interface Account {
   connectionMode?: ConnectionMode;
@@ -151,10 +151,17 @@ export class DesktopRuntime {
     recordedAt: catalogMeta.recordedAt,
   };
   constructor(
-    private host: Host & { vpn?: DesktopVpn; minimumInterval?: () => number },
+    private host: Host & {
+      vpn?: DesktopVpn;
+      minimumInterval?: () => number;
+      features?: RuntimeFeatureFlags;
+    },
     private initialCatalog = bundledCatalog(),
   ) {
     this.now = host.now ?? Date.now;
+  }
+  private directLoginAllowed() {
+    return this.host.features?.directLogin ?? true;
   }
   private minimumInterval() {
     return this.host.minimumInterval?.() ?? 0;
@@ -296,6 +303,7 @@ export class DesktopRuntime {
   }
   private view(): DesktopView {
     return structuredClone({
+      features: this.host.features,
       vpn: this.host.vpn?.view(),
       accounts: this.state.accounts.map((a) => ({
         id: a.id,
@@ -1166,6 +1174,7 @@ export class DesktopRuntime {
         : this.state.accounts.find((a) => a.username === username);
       const connectionMode = body.connectionMode ?? account?.connectionMode ?? "webproxy";
       if (connectionMode !== "direct" && connectionMode !== "webproxy") fail("请选择直连或 WebProxy。");
+      if (connectionMode === "direct" && !this.directLoginAllowed()) fail("当前实例未启用直连登录，请使用 WebProxy。");
       if (account && this.logins.has(account.id)) fail("该账号正在登录或验证，请稍候再编辑。");
       if (
         account &&
@@ -1240,6 +1249,7 @@ export class DesktopRuntime {
     if (path === "/desktop/login-many") {
       const connectionMode = body.connectionMode;
       if (connectionMode !== undefined && connectionMode !== "direct" && connectionMode !== "webproxy") fail("请选择直连或 WebProxy。");
+      if (connectionMode === "direct" && !this.directLoginAllowed()) fail("当前实例未启用直连登录，请使用 WebProxy。");
       const ids = Array.isArray(body.accountIds)
         ? body.accountIds.map(String)
         : [this.state.currentAccount];

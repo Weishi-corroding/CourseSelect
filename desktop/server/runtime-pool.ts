@@ -6,19 +6,20 @@ import { createVaultStore } from './vault';
 import { createServerCipher } from './cipher';
 import type { Notice } from '../shared/types';
 import { createDesktopVpn } from './vpn';
+import { resolveRuntimeFeatures, type RuntimeFeatures } from './config';
 
 interface Access {
   allowed: boolean;
   admin?: boolean;
 }
 
-function managed(directory: string, override?: DesktopRuntime, authorize?: () => Promise<Access>, desktop = false) {
+function managed(directory: string, features: RuntimeFeatures, override?: DesktopRuntime, authorize?: () => Promise<Access>) {
   const storage = createVaultStore(directory, createServerCipher(directory));
   const notices: Notice[] = [];
   let sequence = 0;
   let blocked = false;
   let administrator = false;
-  const vpn = !override && desktop && (process.platform === 'win32' || process.env.COURSESELECT_ISEC2SOCKS_URL)
+  const vpn = !override && features.enableVpn
     ? createDesktopVpn({ apiUrl: process.env.COURSESELECT_ISEC2SOCKS_URL,
         socksPort: process.env.COURSESELECT_VPN_SOCKS_PORT ? Number(process.env.COURSESELECT_VPN_SOCKS_PORT) : undefined }) : undefined;
   const pause = async () => { if (!blocked) { blocked = true; await runtime.dispatch('/stop-all'); } };
@@ -34,18 +35,31 @@ function managed(directory: string, override?: DesktopRuntime, authorize?: () =>
     return vpn ? vpn.fetch(input, init) : globalThis.fetch(input, init);
   };
   const runtime = override ?? new DesktopRuntime({ storage, fetch: guardedFetch, vpn,
-    minimumInterval: () => authorize && !administrator ? 0.5 : 0,
+    features: {
+      mode: features.mode,
+      directLogin: features.enableDirectLogin,
+      vpn: features.enableVpn,
+      minInterval: features.minInterval,
+    },
+    minimumInterval: () => features.minInterval > 0 && !(features.adminExemptMinInterval && administrator) ? features.minInterval : 0,
     notify: async value => { notices.push({ id: ++sequence, title: value.title, body: value.body }); if (notices.length > 100) notices.shift(); },
   });
   return { directory, storage, runtime, notices, permitted, close: () => runtime.close(), get cursor() { return sequence; } };
 }
 
-export function createRuntimePool(directory: string, central: boolean, override?: DesktopRuntime, authorize?: (id:string) => Promise<Access>) {
-  const local = managed(directory, override, undefined, !central);
+export function createRuntimePool(
+  directory: string,
+  central: boolean,
+  override?: DesktopRuntime,
+  authorize?: (id:string) => Promise<Access>,
+  features?: RuntimeFeatures,
+) {
+  const resolved = features ?? resolveRuntimeFeatures({ mode: central ? 'server' : 'client' });
+  const local = managed(directory, resolved, override, undefined);
   const owners = new Map<string, ReturnType<typeof managed>>();
   async function ownerHash(hash: string) {
     let entry = owners.get(hash);
-    if (!entry) { entry = managed(join(directory, 'users', hash), undefined, authorize ? () => authorize(hash) : undefined); owners.set(hash, entry); }
+    if (!entry) { entry = managed(join(directory, 'users', hash), resolved, undefined, authorize ? () => authorize(hash) : undefined); owners.set(hash, entry); }
     try { await entry.runtime.dispatch('/state'); await entry.permitted(); return entry; }
     catch (error) { owners.delete(hash); throw error; }
   }

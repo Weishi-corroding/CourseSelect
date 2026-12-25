@@ -1,6 +1,6 @@
-import { AcademicClient, CourseSelectError } from '../../../../typescript/src/client';
-import { semesters } from '../../../../typescript/src/semester';
-import type { StudentExam } from '../../../../typescript/src/types';
+import { AcademicClient, CourseSelectError } from '../../typescript/src/client';
+import { semesters } from '../../typescript/src/semester';
+import type { StudentExam } from '../../typescript/src/types';
 
 const columns = ['KSRQ', 'KSSJD', 'KCMC', 'KC'] as const;
 

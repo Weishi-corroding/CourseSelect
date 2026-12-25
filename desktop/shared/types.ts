@@ -31,7 +31,14 @@ export interface Log {
   level: "info" | "error" | "success";
   message: string;
 }
+export interface RuntimeFeatureFlags {
+  mode: "client" | "server";
+  directLogin: boolean;
+  vpn: boolean;
+  minInterval: number;
+}
 export interface DesktopView extends CourseSelectView {
+  features?: RuntimeFeatureFlags;
   vpn?: VpnView;
   catalogInfo: { termId: number; termName: string; recordedAt: string };
   tasks: DesktopTask[];

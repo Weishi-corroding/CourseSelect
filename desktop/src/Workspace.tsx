@@ -480,7 +480,7 @@ export default function Workspace({
     return (
       <section className="workspace workspace--settings">
         <h2>账号与设置</h2>
-        <VpnPanel view={view} act={act} />
+        {view.features?.vpn !== false && <VpnPanel view={view} act={act} />}
         <WebProxyVerification accounts={view.accounts} act={act} />
         <div className="work-card">
           <h3>管理选课人</h3>
@@ -530,15 +530,20 @@ export default function Workspace({
               <button
                 disabled={!people.size}
                 onClick={() =>
-                  void act("/desktop/login-many", { accountIds: [...people], connectionMode })
+                  void act("/desktop/login-many", {
+                    accountIds: [...people],
+                    connectionMode: view.features?.directLogin === false ? "webproxy" : connectionMode,
+                  })
                 }
               >
                 更新所选账号登录态
               </button>
-              <select className="login-connection" aria-label="更新登录态使用的链路" value={connectionMode} onChange={e => setConnectionMode(e.target.value as ConnectionMode)}>
-                <option value="webproxy">WebProxy</option>
-                <option value="direct">直连</option>
-              </select>
+              {view.features?.directLogin !== false && (
+                <select className="login-connection" aria-label="更新登录态使用的链路" value={connectionMode} onChange={e => setConnectionMode(e.target.value as ConnectionMode)}>
+                  <option value="webproxy">WebProxy</option>
+                  <option value="direct">直连</option>
+                </select>
+              )}
             </div>
           </div>
           <form

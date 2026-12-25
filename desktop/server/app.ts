@@ -12,6 +12,7 @@ import { fileURLToPath } from "node:url";
 import { DesktopRuntime, desktopRoutes } from "./runtime";
 import { CourseSelectError } from "../../typescript/src/client";
 import { createRuntimePool } from './runtime-pool';
+import { resolveRuntimeFeatures, type RuntimeFeatureOptions } from "./config";
 const zip = promisify(gzip);
 const imports = new Set([
   "accounts.json",
@@ -38,7 +39,7 @@ class HttpError extends Error {
     super(message);
   }
 }
-export interface ServiceOptions {
+export interface ServiceOptions extends RuntimeFeatureOptions {
   directory: string;
   port?: number;
   dev?: boolean;
@@ -55,7 +56,10 @@ export async function createBackend(options: ServiceOptions) {
     options.root ?? fileURLToPath(new URL("../", import.meta.url)),
   );
   const directory = resolve(options.directory);
+  const features = resolveRuntimeFeatures(options);
   const publicOrigin = options.publicOrigin;
+  if (features.mode === "client" && publicOrigin) throw new Error('client 模式不能配置公开域名，请改用 COURSESELECT_MODE=server。');
+  if (features.mode === "server" && !publicOrigin) throw new Error('server 模式必须配置公开域名及 CAS 网关。');
   if (publicOrigin && (new URL(publicOrigin).origin !== publicOrigin || new URL(publicOrigin).protocol !== 'https:' || !/^[a-f0-9]{64}$/.test(options.gatewayKey || ''))) throw new Error('部署域名及 CAS 网关配置无效，拒绝公开运行。');
   if (!publicOrigin && options.gatewayKey) throw new Error('CAS 网关必须配置公开域名。');
   if (publicOrigin && options.dev) throw new Error('公开部署必须使用生产前端。');
@@ -70,7 +74,7 @@ export async function createBackend(options: ServiceOptions) {
     const access = response.ok ? await response.json() : null;
     return { allowed: access?.allowed === true, admin: access?.admin === true };
   } : undefined;
-  const pool = createRuntimePool(directory, !!publicOrigin, options.runtime, authorize);
+  const pool = createRuntimePool(directory, features.mode === "server", options.runtime, authorize, features);
   await pool.initialize();
   const runtime = pool.local.runtime;
   const csrf = randomBytes(32).toString("hex");
@@ -187,7 +191,7 @@ export async function createBackend(options: ServiceOptions) {
     res.setHeader("Referrer-Policy", "no-referrer");
     protect(req);
     const url = new URL(req.url ?? "/", `http://127.0.0.1:${port}`);
-    if (url.pathname === '/api/health' && ['GET', 'HEAD'].includes(req.method || '')) { await json(req, res, { ok: true, centralLogin: !!publicOrigin }); return; }
+    if (url.pathname === '/api/health' && ['GET', 'HEAD'].includes(req.method || '')) { await json(req, res, { ok: true, mode: features.mode, centralLogin: features.mode === "server" }); return; }
     let username = '', ownerId = '';
     if (publicOrigin) {
       const key = String(req.headers['x-course-gateway'] ?? ''), principal = String(req.headers['x-course-principal'] ?? '');
