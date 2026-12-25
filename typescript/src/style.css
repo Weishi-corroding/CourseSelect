@@ -80,7 +80,7 @@
 :root[data-theme=dark] .course-select .cs-calendar-card.is-layered,:root[data-theme=dark] .course-select .cs-calendar-card.is-conflict{box-shadow:inset 0 1px 1px #ffffff40,-6px 12px 22px -5px #0009,0 2px 8px #0006}
 :root[data-theme=dark] .course-select .cs-calendar-card:hover,:root[data-theme=dark] .course-select .cs-calendar-card:focus-visible,:root[data-theme=dark] .course-select .cs-calendar-card.is-active{background:linear-gradient(145deg,#ffffff24,#ffffff06 65%),var(--glass-tint);box-shadow:inset 0 1px 2px #ffffff60,0 14px 28px -6px #000b}
 :root[data-theme=dark] .course-select .cs-calendar-conflict-mark{background:#64462a80;border-color:#b785524d;color:#e3bc8b}
-@media(prefers-reduced-motion:reduce){.course-select .cs-calendar-card{transition:none}}
+@media(prefers-reduced-motion:reduce){.course-select .cs-calendar-card,.course-select .cs-exam-event{transition:none}}
 @media(max-width:540px){.course-select .cs-view-switch button{min-height:34px}}
 .course-select .cs-list .cs-selected-course{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:16px;align-items:start}
 .course-select .cs-selected-course-content{min-width:0;overflow-wrap:anywhere}
@@ -98,6 +98,60 @@
 .cs-exams th,.cs-exams td{padding:10px 8px;border-bottom:1px solid var(--border);text-align:left;vertical-align:top;overflow-wrap:anywhere;white-space:pre-line}
 .cs-exams th{background:var(--fill)}
 .cs-exams th:nth-child(3){width:30%}
+.course-select .cs-exam-toolbar-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.course-select .cs-exam-form{margin:14px 0 4px;padding:16px;border:1px solid var(--border);border-radius:12px;background:var(--hover,var(--surface))}
+.course-select .cs-exam-form-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:12px}
+.course-select .cs-exam-manual-tag{display:inline-block;margin-left:6px;padding:1px 6px;border:1px solid var(--border);border-radius:999px;background:var(--fill);color:var(--label-2);font-size:10px;font-weight:500;line-height:1.5;vertical-align:middle}
+.course-select .cs-exam-room-cell{display:flex;align-items:flex-start;justify-content:space-between;gap:8px}
+.course-select .cs-exam-room-cell>button{flex-shrink:0;font-size:12px;padding:0}
+.course-select .cs-exam-detail-actions{display:flex;align-items:center;gap:8px;flex-shrink:0}
+.course-select .cs-exam-detail-actions>button{font-size:11px;padding:3px 7px}
+.course-select .cs-exam-month-nav{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.course-select .cs-exam-month-nav button{height:34px;padding:0 12px;font-size:12px;border-radius:7px}
+.course-select .cs-exam-calendar-frame{width:100%;max-width:100%;border:1px solid var(--border);border-radius:14px;background:var(--surface)}
+.course-select .cs-exam-calendar-board{width:100%;border-radius:13px;background:radial-gradient(ellipse at 12% 18%,#dfeeff77,transparent 46%),radial-gradient(ellipse at 78% 50%,#f0e6f777,transparent 50%),var(--surface)}
+.course-select .cs-exam-calendar-header{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));height:42px;background:var(--fill);border-bottom:1px solid var(--border);border-radius:13px 13px 0 0}
+.course-select .cs-exam-calendar-header>span{display:flex;align-items:center;justify-content:center;border-right:1px solid var(--border);color:var(--label-2);font-size:12px;font-weight:500;box-sizing:border-box}
+.course-select .cs-exam-calendar-header>span:last-child{border-right:0}
+.course-select .cs-exam-calendar-grid{display:grid;grid-template-columns:repeat(7,minmax(0,1fr))}
+.course-select .cs-exam-day{position:relative;min-width:0;min-height:104px;padding:8px 6px;box-sizing:border-box;border-right:1px solid var(--border);border-bottom:1px solid var(--border);display:flex;flex-direction:column;gap:5px}
+.course-select .cs-exam-day:nth-child(7n){border-right:0}
+.course-select .cs-exam-day:nth-last-child(-n+7){border-bottom:0}
+.course-select .cs-exam-day.is-outside{background:color-mix(in srgb,var(--fill) 45%,transparent)}
+.course-select .cs-exam-day.is-outside .cs-exam-day-num{color:var(--label-2);opacity:.55}
+.course-select .cs-exam-day-num{display:inline-flex;align-items:center;justify-content:center;align-self:flex-start;min-width:26px;height:26px;padding:0 6px;border-radius:999px;font-size:15px;font-weight:500;font-variant-numeric:tabular-nums;color:var(--label-2)}
+.course-select .cs-exam-day.has-exams .cs-exam-day-num{color:var(--label);font-weight:600}
+.course-select .cs-exam-day.is-today .cs-exam-day-num{background:var(--accent,#2173df);color:#fff;font-weight:600}
+.course-select .cs-exam-events{display:flex;flex-direction:column;gap:4px;min-width:0}
+.course-select .cs-exam-event-wrap{position:relative;min-width:0}
+.course-select .cs-exam-event-wrap.is-hovered{z-index:60}
+.course-select .cs-exam-event{--glass-tint:rgba(177,210,249,.48);--lesson-edge:#7aa5d5;position:relative;width:100%;display:flex;flex-direction:column;align-items:flex-start;gap:1px;text-align:left;padding:5px 7px 5px 8px;margin:0;border:1px solid #ffffffb8;border-left:2px solid var(--lesson-edge);border-radius:8px;color:var(--label);background:linear-gradient(145deg,#ffffffa8,#ffffff18 60%,#ffffff38),var(--glass-tint);backdrop-filter:blur(14px) saturate(150%);-webkit-backdrop-filter:blur(14px) saturate(150%);box-shadow:inset 0 1px 1px #fffffff2,0 2px 6px #234c7b14;cursor:pointer;transition:box-shadow .16s ease,border-color .16s ease,background .16s ease}
+.course-select .cs-exam-event.cs-calendar-tone-1{--glass-tint:rgba(183,224,203,.48);--lesson-edge:#7eae96}
+.course-select .cs-exam-event.cs-calendar-tone-2{--glass-tint:rgba(210,194,236,.48);--lesson-edge:#aa91c5}
+.course-select .cs-exam-event.cs-calendar-tone-3{--glass-tint:rgba(234,212,180,.48);--lesson-edge:#bba17c}
+.course-select .cs-exam-event:hover:not(:disabled),.course-select .cs-exam-event:focus-visible,.course-select .cs-exam-event.is-active{border-color:#ffffffe8;border-left-color:var(--lesson-edge);background:linear-gradient(145deg,#ffffffc2,#ffffff28 65%),var(--glass-tint);box-shadow:inset 0 1px 2px #fff,0 8px 18px -5px #183b7040,0 2px 6px #183b7024}
+.course-select .cs-exam-event-title{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;font-size:11px;line-height:1.35;font-weight:600;color:var(--label);overflow-wrap:anywhere}
+.course-select .cs-exam-event-time{display:block;font-size:10px;line-height:1.3;color:var(--label-2);font-variant-numeric:tabular-nums;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:100%}
+.course-select .cs-exam-popover{position:absolute;left:50%;bottom:calc(100% + 8px);transform:translateX(-50%);z-index:120;width:230px;max-width:75vw;padding:11px 13px;border:1px solid var(--border);border-radius:11px;background:var(--surface);color:var(--label);box-shadow:0 12px 28px -6px #183b7038,0 2px 8px #00000014;pointer-events:none;text-align:left}
+.course-select .cs-exam-popover.is-below{bottom:auto;top:calc(100% + 8px)}
+.course-select .cs-exam-popover.is-left{left:0;transform:none}
+.course-select .cs-exam-popover.is-right{left:auto;right:0;transform:none}
+.course-select .cs-exam-popover strong{display:block;font-size:12px;font-weight:600;line-height:1.45;margin:0 0 6px;overflow-wrap:anywhere}
+.course-select .cs-exam-popover p{font-size:11px;line-height:1.65;color:var(--label-2);margin:2px 0 0;overflow-wrap:anywhere}
+:root[data-theme=dark] .course-select .cs-exam-calendar-board{background:radial-gradient(ellipse at 12% 18%,#31557b38,transparent 46%),radial-gradient(ellipse at 78% 50%,#593d6e24,transparent 50%),var(--surface)}
+:root[data-theme=dark] .course-select .cs-exam-event{--glass-tint:rgba(60,91,128,.48);--lesson-edge:#8db7e5;border-color:#ffffff2b;border-left-color:var(--lesson-edge);background:linear-gradient(145deg,#ffffff16,#ffffff02 60%,#ffffff0c),var(--glass-tint);box-shadow:inset 0 1px 1px #ffffff44,0 3px 8px #0004}
+:root[data-theme=dark] .course-select .cs-exam-event.cs-calendar-tone-1{--glass-tint:rgba(51,99,76,.48);--lesson-edge:#8abca1}
+:root[data-theme=dark] .course-select .cs-exam-event.cs-calendar-tone-2{--glass-tint:rgba(94,71,125,.48);--lesson-edge:#b59ed1}
+:root[data-theme=dark] .course-select .cs-exam-event.cs-calendar-tone-3{--glass-tint:rgba(111,88,58,.48);--lesson-edge:#c5ad87}
+:root[data-theme=dark] .course-select .cs-exam-event:hover:not(:disabled),:root[data-theme=dark] .course-select .cs-exam-event:focus-visible,:root[data-theme=dark] .course-select .cs-exam-event.is-active{background:linear-gradient(145deg,#ffffff24,#ffffff06 65%),var(--glass-tint);box-shadow:inset 0 1px 2px #ffffff60,0 10px 22px -6px #000a}
+:root[data-theme=dark] .course-select .cs-exam-popover{box-shadow:0 14px 30px -6px #000b,0 2px 8px #0007}
+@media(max-width:760px){
+  .course-select .cs-exam-day{min-height:74px;padding:4px 3px;gap:3px}
+  .course-select .cs-exam-day-num{font-size:12px;min-width:22px;height:22px;padding:0 4px}
+  .course-select .cs-exam-event{padding:3px 4px;border-radius:5px}
+  .course-select .cs-exam-event-title{font-size:10px;line-height:1.25;-webkit-line-clamp:2}
+  .course-select .cs-exam-event-time{display:none}
+}
 .course-select .cs-list article{min-width:0;overflow-wrap:anywhere}
 .course-select .cs-calendar-single-day{min-width:280px}
 .course-select .cs-calendar-card-content>*{flex-shrink:0}
@@ -192,7 +246,7 @@
   .course-select .cs-selected-displaybar{flex-wrap:wrap}
 }
 @media(forced-colors:active){
-  .course-select .cs-calendar-card{border:1px solid ButtonText}
+  .course-select .cs-calendar-card,.course-select .cs-exam-event{border:1px solid ButtonText}
   .course-select .cs-calendar-card.is-conflict{border:2px dashed Highlight}
 }
 

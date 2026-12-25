@@ -8,7 +8,7 @@ import { rememberApplications, applicationView, withdrawApplication, type Applic
 import type { ApplicationSnapshot, ConnectionMode } from "../../typescript/src/types";
 import { bundledCatalog, catalogMeta } from "../../typescript/src/snapshot";
 import { validateSemester } from "../../typescript/src/timetable";
-import { semesterName } from "../../typescript/src/semester";
+import { semesterName, semesters } from "../../typescript/src/semester";
 import { matchStudentCourses } from "../../typescript/src/student-table";
 import {
   savedSelection,
@@ -26,6 +26,7 @@ import type {
   SelectionTask,
   SavedTimetable,
   SelectedSemesterView,
+  SavedExamList,
   ExamListResult,
 } from "../../typescript/src/types";
 
@@ -43,6 +44,7 @@ interface Account {
   expired?: boolean;
   timetable?: SavedTimetable;
   selectedSemesters?: Record<string, SavedTimetable>;
+  exams?: Record<string, SavedExamList>;
 }
 interface Settings {
   interval: number;
@@ -90,6 +92,8 @@ export const desktopRoutes = new Set([
   "/applications",
   "/applications/withdraw",
   "/exams",
+  "/exams/add",
+  "/exams/remove",
   "/selected/semester",
   "/teaching-plan",
   "/catalog",
@@ -315,6 +319,7 @@ export class DesktopRuntime {
         selected: a.selected,
         applications: applicationView(a, this.state.applicationDrops),
         timetable: a.timetable,
+        exams: a.exams,
         loginChallenge: this.pendingLogins.get(a.id)?.challenge(),
       })),
       people: this.state.accounts.map((a) => ({
@@ -1219,6 +1224,7 @@ export class DesktopRuntime {
         for (const key of Object.keys(this.state.applicationDrops ?? {})) if (key.startsWith(account.id + ":")) delete this.state.applicationDrops![key];
         delete account.timetable;
         delete account.selectedSemesters;
+        delete account.exams;
         this.clients.delete(account.id);
         this.pendingLogins.delete(account.id);
         delete account.password;
@@ -1380,7 +1386,49 @@ export class DesktopRuntime {
     if (path === "/exams") {
       const termId = typeof body.termId === "number" ? body.termId : fail("请选择有效的考试学期。");
       const exams = await this.read(account, client => client.studentExams(termId));
-      return { accountId: account.id, termId, exams } satisfies ExamListResult;
+      const manualExams = (account.exams?.[String(termId)]?.exams ?? []).filter(item => item.manual);
+      const snapshot: SavedExamList = {
+        termId,
+        checkedAt: this.now(),
+        exams: [...structuredClone(exams), ...structuredClone(manualExams)],
+      };
+      (account.exams ??= {})[String(termId)] = snapshot;
+      return { accountId: account.id, ...structuredClone(snapshot) } satisfies ExamListResult;
+    }
+    if (path === "/exams/add") {
+      const termId = typeof body.termId === "number" && semesters.some(([key]) => key === body.termId)
+        ? body.termId
+        : fail("请选择有效的考试学期。");
+      const courseName = String(body.courseName ?? "").trim();
+      const date = String(body.date ?? "").trim();
+      const time = String(body.time ?? "").trim();
+      const room = String(body.room ?? "").trim();
+      if (!courseName || courseName.length > 120) fail("请输入有效的考试课程名称。");
+      if (!date || date.length > 40) fail("请输入有效的考试日期。");
+      if (time.length > 60 || room.length > 100) fail("考试时间或考场信息过长。");
+      const existing = account.exams?.[String(termId)]?.exams ?? [];
+      const snapshot: SavedExamList = {
+        termId,
+        checkedAt: this.now(),
+        exams: [...structuredClone(existing), { id: id(), manual: true, date, time, courseName, room }],
+      };
+      (account.exams ??= {})[String(termId)] = snapshot;
+      return { accountId: account.id, ...structuredClone(snapshot) } satisfies ExamListResult;
+    }
+    if (path === "/exams/remove") {
+      const termId = typeof body.termId === "number" ? body.termId : fail("请选择有效的考试学期。");
+      const examId = String(body.id ?? "").trim();
+      if (!examId) fail("缺少要删除的考试编号。");
+      const existing = account.exams?.[String(termId)];
+      if (!existing || !existing.exams.some(item => item.manual && item.id === examId))
+        return fail("未找到该手动添加的考试记录。");
+      const snapshot: SavedExamList = {
+        termId,
+        checkedAt: this.now(),
+        exams: structuredClone(existing.exams.filter(item => !(item.manual && item.id === examId))),
+      };
+      (account.exams ??= {})[String(termId)] = snapshot;
+      return { accountId: account.id, ...structuredClone(snapshot) } satisfies ExamListResult;
     }
     if (path === "/applications" || path === "/applications/withdraw") {
       const refresh = async () => {
